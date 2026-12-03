@@ -1,0 +1,9 @@
+User-agent: *
+Allow: /
+Disallow: /?view=owner
+Disallow: /?view=waiter
+Disallow: /?view=qr
+Disallow: /?view=website
+Disallow: /?view=tracking
+
+Sitemap: /sitemap.xml

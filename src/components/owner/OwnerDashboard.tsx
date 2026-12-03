@@ -1,0 +1,1906 @@
+import React, { useState, useMemo, useEffect } from 'react';
+import { useDemo } from '../../context/DemoContext';
+import type { Order, MenuItem, OwnerTabType, UserRole } from '../../types';
+import { ModalDialog } from '../common/ModalDialog';
+import { BrandLogo } from '../common/BrandLogo';
+import { PaymentManager } from '../payments/PaymentManager';
+import {
+  LayoutDashboard,
+  ShoppingBag,
+  UtensilsCrossed,
+  QrCode,
+  CreditCard,
+  Globe,
+  Settings,
+  Search,
+  Check,
+  Edit2,
+  Users,
+  BarChart3,
+  ArrowUpRight,
+  XCircle,
+  Plus,
+  Trash2,
+  Star,
+  Upload,
+  Sparkles,
+  FolderPlus,
+  ShieldCheck,
+  BellRing
+} from 'lucide-react';
+
+const DEFAULT_NEW_DISH: Omit<MenuItem, 'id'> = {
+  name: '',
+  malayalamName: '',
+  description: '',
+  price: 220,
+  category: 'Kerala Meals',
+  image: '/images/menu/kozhikode-chicken-biryani.webp',
+  isVeg: true,
+  isAvailable: true,
+  isBestseller: false,
+  isChefSpecial: false,
+  isTodaySpecial: false,
+  region: 'Malabar',
+  isSpicy: false,
+  prepTimeMinutes: 18,
+  calories: 420
+};
+
+export const OwnerDashboard: React.FC = () => {
+  const {
+    authUser,
+    ownerTab,
+    setOwnerTab,
+    staffUsers,
+    loadStaffUsers,
+    createStaffUser,
+    toggleStaffUserStatus,
+    updateStaffUserRole,
+    foodReviews,
+    loadFoodReviews,
+    deleteFoodReview,
+    orders,
+    menuItems,
+    categories,
+    addCategory,
+    deleteCategory,
+    tables,
+    addMenuItem,
+    updateMenuItem,
+    deleteMenuItem,
+    toggleItemAvailability,
+    toggleItemBestseller,
+    updateMenuItemPrice,
+    seedMenuCatalog,
+    updateOrderStatus,
+    updatePaymentStatus,
+    setActiveWorkspace,
+    websiteConfig,
+    updateWebsiteConfig,
+    showToast
+  } = useDemo();
+
+  const activeTab = ownerTab;
+  const setActiveTab = setOwnerTab;
+
+  const [newUserForm, setNewUserForm] = useState<{
+    name: string;
+    email: string;
+    password: string;
+    role: UserRole;
+  }>({ name: '', email: '', password: '', role: 'staff' });
+
+  useEffect(() => {
+    if (activeTab === 'users' && authUser?.role === 'admin') {
+      void loadStaffUsers();
+    }
+    if (
+      activeTab === 'reviews' &&
+      (authUser?.role === 'admin' || authUser?.role === 'manager')
+    ) {
+      void loadFoodReviews();
+    }
+  }, [activeTab, authUser?.role, loadStaffUsers, loadFoodReviews]);
+
+  const [reviewSearch, setReviewSearch] = useState<string>('');
+  const [reviewStarFilter, setReviewStarFilter] = useState<'all' | '5' | '4' | '3' | 'low'>('all');
+
+  const [orderPaymentFilter, setOrderPaymentFilter] = useState<'all' | 'paid' | 'unpaid'>('all');
+  const [menuSearch, setMenuSearch] = useState<string>('');
+  const [menuCategoryFilter, setMenuCategoryFilter] = useState<string>('All');
+  const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
+  const [editingPriceItem, setEditingPriceItem] = useState<{ id: string; price: number } | null>(null);
+
+  const [isDishModalOpen, setIsDishModalOpen] = useState<boolean>(false);
+  const [editingDishId, setEditingDishId] = useState<string | null>(null);
+  const [dishForm, setDishForm] = useState<Omit<MenuItem, 'id'>>(DEFAULT_NEW_DISH);
+  const [newCategoryName, setNewCategoryName] = useState<string>('');
+  const [newCategoryDesc, setNewCategoryDesc] = useState<string>('');
+  const [showCategoryPanel, setShowCategoryPanel] = useState<boolean>(false);
+
+  const [settingsForm, setSettingsForm] = useState({
+    restaurantName: websiteConfig.restaurantName,
+    malayalamTagline: websiteConfig.malayalamTagline,
+    phone: websiteConfig.phone,
+    whatsapp: websiteConfig.whatsapp,
+    email: websiteConfig.email,
+    openingHours: websiteConfig.openingHours,
+    address: websiteConfig.address,
+    deliveryAreas: websiteConfig.deliveryAreas,
+    priceRange: websiteConfig.priceRange
+  });
+
+  const totalOrdersCount = orders.length;
+  const paidOrders = orders.filter((o) => o.paymentStatus === 'paid');
+  const unpaidOrders = orders.filter((o) => o.paymentStatus !== 'paid');
+  const totalCollectedRevenue = paidOrders.reduce((sum, o) => sum + o.total, 0);
+  const totalUnpaidRevenue = unpaidOrders.reduce((sum, o) => sum + o.total, 0);
+  const activeTablesCount = tables.filter((t) =>
+    orders.some((o) => o.tableNumber === t.id && o.status !== 'served' && o.status !== 'rejected')
+  ).length;
+  const avgOrderValue =
+    totalOrdersCount > 0 ? orders.reduce((sum, o) => sum + o.total, 0) / totalOrdersCount : 0;
+
+  const filteredOrders = orders.filter((o) => {
+    if (orderPaymentFilter === 'paid' && o.paymentStatus !== 'paid') return false;
+    if (orderPaymentFilter === 'unpaid' && o.paymentStatus === 'paid') return false;
+    return true;
+  });
+
+  const menuCategories = useMemo(
+    () => [
+      'All',
+      ...Array.from(
+        new Set([...categories.map((c) => c.name), ...menuItems.map((m) => m.category)])
+      )
+    ],
+    [categories, menuItems]
+  );
+
+  const openCreateDish = () => {
+    setEditingDishId(null);
+    setDishForm({
+      ...DEFAULT_NEW_DISH,
+      category: categories[0]?.name || 'Kerala Meals'
+    });
+    setIsDishModalOpen(true);
+  };
+
+  const openEditDish = (item: MenuItem) => {
+    setEditingDishId(item.id);
+    setDishForm({
+      name: item.name,
+      malayalamName: item.malayalamName || '',
+      description: item.description,
+      price: item.price,
+      category: item.category,
+      image: item.image,
+      isVeg: item.isVeg,
+      isAvailable: item.isAvailable,
+      isBestseller: Boolean(item.isBestseller),
+      isChefSpecial: Boolean(item.isChefSpecial),
+      isTodaySpecial: Boolean(item.isTodaySpecial),
+      region: item.region || 'Kerala',
+      isSpicy: Boolean(item.isSpicy),
+      prepTimeMinutes: item.prepTimeMinutes || 18,
+      calories: item.calories || 420,
+      collections: item.collections,
+      addOns: item.addOns
+    });
+    setIsDishModalOpen(true);
+  };
+
+  const handleDishImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 2 * 1024 * 1024) {
+      showToast('Please select an image smaller than 2 MB.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setDishForm((prev) => ({ ...prev, image: reader.result as string }));
+      }
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleSaveDish = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!dishForm.name.trim()) return;
+    const payload = {
+      ...dishForm,
+      name: dishForm.name.trim(),
+      malayalamName: dishForm.malayalamName?.trim() || undefined,
+      description: dishForm.description.trim() || 'Authentic Kerala culinary preparation.',
+      price: Math.max(1, Number(dishForm.price) || 1),
+      image: dishForm.image.trim() || '/images/menu/kozhikode-chicken-biryani.webp'
+    };
+    if (editingDishId) {
+      updateMenuItem(editingDishId, payload);
+    } else {
+      addMenuItem(payload);
+    }
+    setIsDishModalOpen(false);
+  };
+
+  const filteredMenu = menuItems.filter((item) => {
+    if (menuCategoryFilter !== 'All' && item.category !== menuCategoryFilter) return false;
+    if (!menuSearch.trim()) return true;
+    const q = menuSearch.toLowerCase();
+    return item.name.toLowerCase().includes(q) || item.category.toLowerCase().includes(q);
+  });
+
+  const customerDirectory = useMemo(() => {
+    const map = new Map<
+      string,
+      { name: string; phone: string; orderCount: number; totalSpend: number; lastTable: string; lastOrderAt: number }
+    >();
+    orders.forEach((o) => {
+      const key = o.customerName || `Table ${o.tableNumber} Guest`;
+      const prev = map.get(key);
+      if (!prev) {
+        map.set(key, {
+          name: key,
+          phone: o.customerPhone || '—',
+          orderCount: 1,
+          totalSpend: o.total,
+          lastTable: o.tableNumber,
+          lastOrderAt: o.createdAt
+        });
+      } else {
+        prev.orderCount += 1;
+        prev.totalSpend += o.total;
+        if (o.createdAt > prev.lastOrderAt) {
+          prev.lastOrderAt = o.createdAt;
+          prev.lastTable = o.tableNumber;
+        }
+      }
+    });
+    return Array.from(map.values()).sort((a, b) => b.totalSpend - a.totalSpend);
+  }, [orders]);
+
+  const analyticsData = useMemo(() => {
+    const methodCounts = { upi: 0, card: 0, counter: 0, cash: 0 };
+    const dishVolume = new Map<string, { name: string; qty: number; revenue: number }>();
+
+    orders.forEach((o) => {
+      if (o.paymentMethod in methodCounts) {
+        methodCounts[o.paymentMethod] += 1;
+      }
+      o.items.forEach((item) => {
+        const existing = dishVolume.get(item.menuItemId);
+        if (!existing) {
+          dishVolume.set(item.menuItemId, {
+            name: item.name,
+            qty: item.quantity,
+            revenue: item.price * item.quantity
+          });
+        } else {
+          existing.qty += item.quantity;
+          existing.revenue += item.price * item.quantity;
+        }
+      });
+    });
+
+    const totalMethods = Math.max(1, orders.length);
+    const topDishes = Array.from(dishVolume.values())
+      .sort((a, b) => b.qty - a.qty)
+      .slice(0, 5);
+
+    const statusCounts = {
+      pending: orders.filter((o) => o.status === 'pending').length,
+      accepted: orders.filter((o) => o.status === 'accepted').length,
+      preparing: orders.filter((o) => o.status === 'preparing').length,
+      ready: orders.filter((o) => o.status === 'ready').length,
+      served: orders.filter((o) => o.status === 'served').length,
+      rejected: orders.filter((o) => o.status === 'rejected').length
+    };
+
+    return { methodCounts, totalMethods, topDishes, statusCounts };
+  }, [orders]);
+
+  const allNavItems: {
+    id: OwnerTabType;
+    label: string;
+    icon: React.ReactNode;
+    badge?: number;
+    roles: UserRole[];
+  }[] = [
+    { id: 'overview', label: 'Overview', icon: <LayoutDashboard className="w-5 h-5" />, roles: ['admin'] },
+    {
+      id: 'orders',
+      label: 'Orders',
+      icon: <ShoppingBag className="w-5 h-5" />,
+      badge: orders.length,
+      roles: ['admin', 'manager', 'staff']
+    },
+    { id: 'menu', label: 'Menu & Stock', icon: <UtensilsCrossed className="w-5 h-5" />, roles: ['admin', 'manager'] },
+    { id: 'reviews', label: 'Reviews', icon: <Star className="w-5 h-5" />, roles: ['admin', 'manager'] },
+    {
+      id: 'customers',
+      label: 'Guests',
+      icon: <Users className="w-5 h-5" />,
+      badge: customerDirectory.length,
+      roles: ['admin']
+    },
+    { id: 'users', label: 'Team & Users', icon: <ShieldCheck className="w-5 h-5" />, roles: ['admin'] },
+    { id: 'payments', label: 'Payments', icon: <CreditCard className="w-5 h-5" />, roles: ['admin'] },
+    { id: 'analytics', label: 'Analytics', icon: <BarChart3 className="w-5 h-5" />, roles: ['admin'] },
+    { id: 'settings', label: 'Settings', icon: <Settings className="w-5 h-5" />, roles: ['admin'] }
+  ];
+
+  const userRole = authUser?.role || 'staff';
+  const navItems = allNavItems.filter((item) => item.roles.includes(userRole));
+
+  return (
+    <div className="min-h-screen bg-[#F7F4EE] text-[#20201E] flex flex-col lg:flex-row">
+      {/* Sidebar Navigation */}
+      <aside className="w-full lg:w-72 bg-[#171715] text-[#F7F4EE] p-6 sm:p-7 border-b lg:border-b-0 lg:border-r border-white/10 flex flex-col justify-between shrink-0">
+        <div>
+          <div className="pb-6 border-b border-white/10 mb-6 space-y-2">
+            <BrandLogo size="sm" tone="light" />
+            <div className="text-[12px] uppercase tracking-[0.16em] text-[#B69A63]">
+              ADUKKALA Admin Suite
+            </div>
+          </div>
+
+          <nav
+            aria-label="Admin Portal"
+            className="flex lg:flex-col gap-2 overflow-x-auto lg:overflow-visible scrollbar-none text-[15px] font-medium pb-1 lg:pb-0"
+          >
+            {navItems.map((item) => {
+              const active = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setActiveTab(item.id)}
+                  className={`flex items-center justify-between px-4 py-3 rounded-xl whitespace-nowrap transition-colors ${
+                    active
+                      ? 'bg-[#596B45] text-[#F7F4EE] font-semibold'
+                      : 'text-[#D6D0C4] hover:text-[#F7F4EE] hover:bg-white/[0.07]'
+                  }`}
+                >
+                  <span className="flex items-center gap-3">
+                    {item.icon}
+                    <span>{item.label}</span>
+                  </span>
+                  {item.badge !== undefined && (
+                    <span className="text-[13px] bg-white/15 px-2.5 py-0.5 rounded-full ml-2">
+                      {item.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+
+            <div className="hidden lg:block pt-4 mt-4 border-t border-white/10 space-y-2">
+              {userRole === 'staff' && (
+                <button
+                  type="button"
+                  onClick={() => setActiveWorkspace('waiter')}
+                  className="w-full flex items-center justify-between px-4 py-3 rounded-xl text-[#D6D0C4] hover:text-[#F7F4EE] hover:bg-white/[0.07] transition-colors"
+                >
+                  <span className="flex items-center gap-3">
+                    <BellRing className="w-5 h-5" />
+                    <span>Staff Terminal</span>
+                  </span>
+                  <ArrowUpRight className="w-4 h-4 text-[#B69A63]" />
+                </button>
+              )}
+
+              {(userRole === 'admin' || userRole === 'manager') && (
+                <button
+                  type="button"
+                  onClick={() => setActiveWorkspace('qr')}
+                  className="w-full flex items-center justify-between px-4 py-3 rounded-xl text-[#D6D0C4] hover:text-[#F7F4EE] hover:bg-white/[0.07] transition-colors"
+                >
+                  <span className="flex items-center gap-3">
+                    <QrCode className="w-5 h-5" />
+                    <span>Tables &amp; QR</span>
+                  </span>
+                  <ArrowUpRight className="w-4 h-4 text-[#B69A63]" />
+                </button>
+              )}
+
+              {userRole === 'admin' && (
+                <button
+                  type="button"
+                  onClick={() => setActiveWorkspace('website')}
+                  className="w-full flex items-center justify-between px-4 py-3 rounded-xl text-[#D6D0C4] hover:text-[#F7F4EE] hover:bg-white/[0.07] transition-colors"
+                >
+                  <span className="flex items-center gap-3">
+                    <Globe className="w-5 h-5" />
+                    <span>Site Studio</span>
+                  </span>
+                  <ArrowUpRight className="w-4 h-4 text-[#B69A63]" />
+                </button>
+              )}
+            </div>
+          </nav>
+        </div>
+
+        <div className="hidden lg:block pt-6 border-t border-white/10 text-[14px] text-[#A9A39A]">
+          <div className="text-[#B69A63] font-semibold uppercase tracking-[0.14em] text-[12px] mb-1">
+            ADUKKALA Hospitality OS
+          </div>
+          <p>MongoDB persistence, JWT RBAC, and live table orders active.</p>
+        </div>
+      </aside>
+
+      {/* Main Content Area */}
+      <div className="flex-1 px-5 py-8 md:px-8 lg:px-12 lg:py-12 min-w-0">
+        <div className="max-w-7xl mx-auto space-y-10">
+          {/* TAB 1: OVERVIEW */}
+          {activeTab === 'overview' && (
+            <div className="space-y-10">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="space-y-1.5">
+                  <div className="type-eyebrow text-[#596B45]">Executive Summary</div>
+                  <h1 className="type-section text-[#20201E]">Operations Overview</h1>
+                </div>
+                <div className="inline-flex items-center gap-2.5 text-[15px] bg-white border border-[#E2DBD0] px-5 py-3 rounded-xl text-[#77736D] self-start sm:self-auto">
+                  <span className="w-2.5 h-2.5 rounded-full bg-[#596B45]" />
+                  <span>Real-Time Kitchen Sync</span>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-6">
+                <div className="editorial-card bg-white">
+                  <div className="text-[15px] font-medium text-[#77736D]">Collected Revenue</div>
+                  <div className="text-3xl font-mono font-semibold text-[#20201E] mt-2">
+                    ₹{totalCollectedRevenue.toFixed(0)}
+                  </div>
+                  <div className="text-[14px] text-[#596B45] font-medium mt-1.5">
+                    {paidOrders.length} settled bills · Avg ₹{avgOrderValue.toFixed(0)}
+                  </div>
+                </div>
+
+                <div className="editorial-card bg-white">
+                  <div className="text-[15px] font-medium text-[#77736D]">Total Orders</div>
+                  <div className="text-3xl font-mono font-semibold text-[#20201E] mt-2">
+                    {totalOrdersCount}
+                  </div>
+                  <div className="text-[14px] text-[#77736D] mt-1.5">
+                    {activeTablesCount} of {tables.length} tables occupied
+                  </div>
+                </div>
+
+                <div className="editorial-card bg-white">
+                  <div className="text-[15px] font-medium text-[#77736D]">Unpaid / In Dining</div>
+                  <div className="text-3xl font-mono font-semibold text-amber-700 mt-2">
+                    ₹{totalUnpaidRevenue.toFixed(0)}
+                  </div>
+                  <div className="text-[14px] text-amber-800 mt-1.5">
+                    {unpaidOrders.length} tables pending
+                  </div>
+                </div>
+
+                <div className="editorial-card bg-[#171715] text-[#F7F4EE]">
+                  <div className="text-[15px] font-medium text-[#B6B0A6]">Menu Availability</div>
+                  <div className="text-3xl font-mono font-semibold text-[#B69A63] mt-2">
+                    {menuItems.filter((m) => m.isAvailable).length} / {menuItems.length}
+                  </div>
+                  <div className="text-[14px] text-[#B6B0A6] mt-1.5">Dishes in stock</div>
+                </div>
+              </div>
+
+              <div className="bg-white rounded-2xl border border-[#E2DBD0] overflow-hidden">
+                <div className="p-6 sm:p-8 border-b border-[#E2DBD0] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="space-y-1">
+                    <h2 className="type-card text-[#20201E]">Recent Guest Orders</h2>
+                    <p className="text-[15px] text-[#77736D]">
+                      Live table tickets and settlement status.
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    {(['all', 'paid', 'unpaid'] as const).map((f) => (
+                      <button
+                        key={f}
+                        type="button"
+                        onClick={() => setOrderPaymentFilter(f)}
+                        className={`px-4 py-2.5 rounded-xl text-[15px] font-medium capitalize transition-colors ${
+                          orderPaymentFilter === f
+                            ? 'bg-[#171715] text-[#F7F4EE]'
+                            : 'bg-[#F7F4EE] text-[#77736D] hover:text-[#20201E]'
+                        }`}
+                      >
+                        {f}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="p-4 sm:p-0">
+                  <div
+                    tabIndex={0}
+                    role="region"
+                    aria-label="Recent orders"
+                    className="responsive-table-wrapper stack-on-narrow"
+                  >
+                    <table className="w-full text-left text-[15px]">
+                      <thead className="bg-[#EDE7DC]/70 text-[#77736D] uppercase tracking-wider text-[13px]">
+                        <tr>
+                          <th className="px-6 py-4 border-b border-[#E2DBD0]">Order</th>
+                          <th className="px-6 py-4 border-b border-[#E2DBD0]">Table</th>
+                          <th className="px-6 py-4 border-b border-[#E2DBD0]">Items</th>
+                          <th className="px-6 py-4 border-b border-[#E2DBD0]">Amount</th>
+                          <th className="px-6 py-4 border-b border-[#E2DBD0]">Status</th>
+                          <th className="px-6 py-4 border-b border-[#E2DBD0]">Payment</th>
+                          <th className="px-6 py-4 border-b border-[#E2DBD0] text-right">Action</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#E2DBD0]/60">
+                        {filteredOrders.map((order) => (
+                          <tr key={order.id} className="hover:bg-[#F7F4EE]/60 transition-colors">
+                            <th data-label="Order" className="px-6 py-4 font-mono font-semibold text-[#20201E]">
+                              #{order.id}
+                            </th>
+                            <td data-label="Table" className="px-6 py-4 font-semibold text-[#20201E]">
+                              Table {order.tableNumber}
+                            </td>
+                            <td data-label="Items" className="px-6 py-4 text-[#77736D] max-w-xs truncate">
+                              {order.items.map((i) => `${i.quantity}× ${i.name}`).join(', ')}
+                            </td>
+                            <td data-label="Amount" className="px-6 py-4 font-mono font-semibold text-[#20201E]">
+                              ₹{order.total.toFixed(2)}
+                            </td>
+                            <td data-label="Status" className="px-6 py-4">
+                              <span className="text-[13px] font-semibold px-3 py-1 rounded-full uppercase bg-[#EDE7DC] text-[#20201E]">
+                                {order.status}
+                              </span>
+                            </td>
+                            <td data-label="Payment" className="px-6 py-4">
+                              <span
+                                className={`text-[13px] font-semibold px-3 py-1 rounded-full uppercase ${
+                                  order.paymentStatus === 'paid'
+                                    ? 'bg-[#596B45]/15 text-[#596B45]'
+                                    : order.paymentStatus === 'failed'
+                                    ? 'bg-rose-100 text-rose-800'
+                                    : 'bg-amber-100 text-amber-800'
+                                }`}
+                              >
+                                ● {order.paymentStatus}
+                              </span>
+                            </td>
+                            <td data-label="Action" className="px-6 py-4 text-right">
+                              <button
+                                type="button"
+                                onClick={() => setSelectedOrder(order)}
+                                className="text-[15px] font-medium text-[#596B45] hover:underline px-3.5 py-2 rounded-xl border border-[#E2DBD0]"
+                              >
+                                Inspect
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 2: ORDERS (Table-Separated & Real-Time Kitchen Controls) */}
+          {activeTab === 'orders' && (
+            <div className="space-y-8">
+              <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+                <div className="space-y-1.5">
+                  <div className="type-eyebrow text-[#596B45]">Live Kitchen &amp; Table Tickets</div>
+                  <h1 className="type-section text-[#20201E]">All Dining Orders</h1>
+                  <p className="type-body text-[#77736D]">
+                    Orders separated by table with instant accept/reject and status progression.
+                  </p>
+                </div>
+              </div>
+
+              <div className="space-y-6">
+                {Array.from(
+                  orders.reduce((map, ord) => {
+                    const arr = map.get(ord.tableNumber) || [];
+                    arr.push(ord);
+                    map.set(ord.tableNumber, arr);
+                    return map;
+                  }, new Map<string, Order[]>())
+                )
+                  .sort(([a], [b]) => a.localeCompare(b))
+                  .map(([tblNum, tblOrders]) => (
+                    <section
+                      key={tblNum}
+                      className="bg-white rounded-2xl border border-[#E2DBD0] p-6 sm:p-8 space-y-5"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-[#E2DBD0]">
+                        <div className="flex items-center gap-3">
+                          <span className="px-4 py-1.5 rounded-xl bg-[#171715] text-[#B69A63] font-mono font-semibold text-[16px]">
+                            Table {tblNum}
+                          </span>
+                          <span className="text-[15px] text-[#77736D]">
+                            {tblOrders.length} {tblOrders.length === 1 ? 'order' : 'orders'}
+                          </span>
+                        </div>
+                        <div className="font-mono text-[19px] font-semibold text-[#493528]">
+                          Table Total: ₹
+                          {tblOrders
+                            .filter((o) => o.status !== 'rejected')
+                            .reduce((s, o) => s + o.total, 0)
+                            .toFixed(2)}
+                        </div>
+                      </div>
+
+                      <div className="space-y-4">
+                        {tblOrders.map((o) => (
+                          <div
+                            key={o.id}
+                            className="p-5 rounded-2xl bg-[#F7F4EE] border border-[#E2DBD0] flex flex-col lg:flex-row lg:items-center justify-between gap-5"
+                          >
+                            <div className="space-y-2.5 flex-1">
+                              <div className="flex items-center gap-2.5 flex-wrap">
+                                <span className="font-mono font-semibold text-[17px] text-[#20201E]">
+                                  #{o.id}
+                                </span>
+                                <span
+                                  className={`uppercase text-[13px] font-semibold px-3 py-1 rounded-full ${
+                                    o.status === 'rejected'
+                                      ? 'bg-rose-100 text-rose-800'
+                                      : o.status === 'pending'
+                                      ? 'bg-blue-100 text-blue-900'
+                                      : 'bg-[#596B45]/15 text-[#596B45]'
+                                  }`}
+                                >
+                                  {o.status}
+                                </span>
+                                <span className="text-[14px] text-[#77736D] font-mono">
+                                  {new Date(o.createdAt).toLocaleTimeString()}
+                                </span>
+                              </div>
+                              <div className="text-[15px] text-[#20201E]">
+                                {o.items.map((i) => `${i.quantity}× ${i.name}`).join(' · ')}
+                              </div>
+                              {o.specialInstructions && (
+                                <div className="text-[14px] text-[#493528] bg-[#EDE7DC] px-3.5 py-2 rounded-xl border border-[#B69A63]/30 w-fit">
+                                  <strong>Instructions:</strong> {o.specialInstructions}
+                                </div>
+                              )}
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-3 shrink-0">
+                              <div className="text-left sm:text-right mr-2">
+                                <div className="font-mono type-price text-[#20201E]">
+                                  ₹{o.total.toFixed(2)}
+                                </div>
+                                <div className="text-[12px] uppercase text-[#77736D]">
+                                  {o.paymentStatus}
+                                </div>
+                              </div>
+
+                              {o.status === 'pending' && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => updateOrderStatus(o.id, 'accepted')}
+                                    className="px-4 py-2.5 rounded-xl bg-[#596B45] hover:bg-[#4A5939] text-[#F7F4EE] text-[14px] font-semibold"
+                                  >
+                                    Accept
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => updateOrderStatus(o.id, 'rejected')}
+                                    className="px-4 py-2.5 rounded-xl bg-rose-100 hover:bg-rose-200 text-rose-800 text-[14px] font-semibold"
+                                  >
+                                    Reject
+                                  </button>
+                                </>
+                              )}
+
+                              <select
+                                aria-label={`Update status for order ${o.id}`}
+                                value={o.status}
+                                onChange={(e) =>
+                                  updateOrderStatus(o.id, e.target.value as Order['status'])
+                                }
+                                className="px-3.5 py-2.5 rounded-xl bg-white border border-[#E2DBD0] text-[14px] font-medium text-[#20201E]"
+                              >
+                                <option value="pending">Pending</option>
+                                <option value="accepted">Accepted</option>
+                                <option value="preparing">Preparing</option>
+                                <option value="ready">Ready</option>
+                                <option value="served">Served</option>
+                                <option value="rejected">Rejected</option>
+                              </select>
+
+                              <button
+                                type="button"
+                                onClick={() => setSelectedOrder(o)}
+                                className="btn-editorial-dark py-2.5 px-4 text-[14px]"
+                              >
+                                Audit
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </section>
+                  ))}
+              </div>
+            </div>
+          )}
+
+          {/* TAB 3: MENU & AVAILABILITY */}
+          {activeTab === 'menu' && (
+            <div className="space-y-8">
+              <div className="flex flex-col xl:flex-row xl:items-end justify-between gap-5">
+                <div className="space-y-1.5">
+                  <div className="type-eyebrow text-[#596B45]">
+                    Catalog Manager · {menuItems.length} Dishes
+                  </div>
+                  <h1 className="type-section text-[#20201E]">Menu, Categories &amp; Stock</h1>
+                  <p className="type-body text-[#77736D]">
+                    Add, edit, upload photography, toggle stock or bestsellers, and manage Kerala categories.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap gap-3">
+                  <button
+                    type="button"
+                    onClick={openCreateDish}
+                    className="btn-editorial-primary"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>Add Dish</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowCategoryPanel((prev) => !prev)}
+                    className="btn-editorial-secondary"
+                  >
+                    <FolderPlus className="w-4 h-4" />
+                    <span>Categories ({categories.length})</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => seedMenuCatalog()}
+                    className="btn-editorial-dark"
+                  >
+                    <Sparkles className="w-4 h-4 text-[#B69A63]" />
+                    <span>Seed Menu</span>
+                  </button>
+                </div>
+              </div>
+
+              {showCategoryPanel && (
+                <div className="bg-white editorial-card space-y-5">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div>
+                      <h2 className="type-card text-[#20201E]">Kerala Menu Categories</h2>
+                      <p className="text-[15px] text-[#77736D]">
+                        Create new curated categories or remove unused sections.
+                      </p>
+                    </div>
+                  </div>
+
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      if (!newCategoryName.trim()) return;
+                      addCategory({
+                        name: newCategoryName.trim(),
+                        description:
+                          newCategoryDesc.trim() ||
+                          'Authentic dishes prepared fresh in the ADUKKALA kitchen.'
+                      });
+                      setNewCategoryName('');
+                      setNewCategoryDesc('');
+                    }}
+                    className="grid grid-cols-1 md:grid-cols-12 gap-3 text-[15px]"
+                  >
+                    <input
+                      type="text"
+                      value={newCategoryName}
+                      onChange={(e) => setNewCategoryName(e.target.value)}
+                      placeholder="New category name (e.g. Toddy Shop Specials)"
+                      aria-label="New category name"
+                      className="md:col-span-4 px-4 py-3 bg-[#F7F4EE] border border-[#E2DBD0] rounded-xl focus:border-[#596B45] focus:outline-none"
+                    />
+                    <input
+                      type="text"
+                      value={newCategoryDesc}
+                      onChange={(e) => setNewCategoryDesc(e.target.value)}
+                      placeholder="Short editorial description"
+                      aria-label="New category description"
+                      className="md:col-span-6 px-4 py-3 bg-[#F7F4EE] border border-[#E2DBD0] rounded-xl focus:border-[#596B45] focus:outline-none"
+                    />
+                    <button type="submit" className="md:col-span-2 btn-editorial-primary">
+                      Add Category
+                    </button>
+                  </form>
+
+                  <div className="flex flex-wrap gap-2.5 pt-2">
+                    {categories.map((cat) => {
+                      const count = menuItems.filter((m) => m.category === cat.name).length;
+                      return (
+                        <div
+                          key={cat.id}
+                          className="inline-flex items-center gap-2.5 px-4 py-2 rounded-full bg-[#F7F4EE] border border-[#E2DBD0] text-[14px]"
+                        >
+                          <span className="font-medium text-[#20201E]">{cat.name}</span>
+                          <span className="font-mono text-[13px] text-[#77736D]">({count})</span>
+                          <button
+                            type="button"
+                            onClick={() => deleteCategory(cat.id)}
+                            aria-label={`Delete category ${cat.name}`}
+                            className="text-rose-700 hover:text-rose-900 p-0.5"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <div className="flex flex-col sm:flex-row gap-3 justify-between">
+                <select
+                  aria-label="Filter menu by category"
+                  value={menuCategoryFilter}
+                  onChange={(e) => setMenuCategoryFilter(e.target.value)}
+                  className="px-4 py-3 bg-white border border-[#E2DBD0] rounded-xl text-[15px] font-medium text-[#20201E]"
+                >
+                  {menuCategories.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+
+                <div className="relative">
+                  <Search className="w-4 h-4 text-[#77736D] absolute left-4 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="search"
+                    value={menuSearch}
+                    onChange={(e) => setMenuSearch(e.target.value)}
+                    placeholder="Search dishes..."
+                    aria-label="Search admin menu"
+                    className="w-full sm:w-72 pl-11 pr-4 py-3 bg-white border border-[#E2DBD0] rounded-xl text-[15px] focus:border-[#596B45] focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div className="bg-white rounded-2xl border border-[#E2DBD0] overflow-hidden p-4 sm:p-0">
+                <div
+                  tabIndex={0}
+                  role="region"
+                  aria-label="Menu inventory"
+                  className="responsive-table-wrapper stack-on-narrow"
+                >
+                  <table className="w-full text-left text-[15px]">
+                    <thead className="bg-[#EDE7DC]/70 text-[#77736D] uppercase tracking-wider text-[13px]">
+                      <tr>
+                        <th className="px-6 py-4 border-b border-[#E2DBD0]">Dish</th>
+                        <th className="px-6 py-4 border-b border-[#E2DBD0]">Category</th>
+                        <th className="px-6 py-4 border-b border-[#E2DBD0]">Price</th>
+                        <th className="px-6 py-4 border-b border-[#E2DBD0]">Dietary</th>
+                        <th className="px-6 py-4 border-b border-[#E2DBD0]">Availability</th>
+                        <th className="px-6 py-4 border-b border-[#E2DBD0] text-right">Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#E2DBD0]/60">
+                      {filteredMenu.map((item) => (
+                        <tr key={item.id} className="hover:bg-[#F7F4EE]/60 transition-colors">
+                          <th data-label="Dish" className="px-6 py-4 font-normal text-left">
+                            <div className="flex items-center gap-4">
+                              <img
+                                src={item.image}
+                                alt={item.name}
+                                loading="lazy"
+                                className="w-16 h-16 rounded-xl object-cover shrink-0 bg-[#EDE7DC]"
+                              />
+                              <div>
+                                <div className="font-semibold text-[16px] text-[#20201E] flex flex-wrap items-center gap-2">
+                                  <span>{item.name}</span>
+                                  {item.isBestseller && (
+                                    <span className="text-[11px] uppercase tracking-wider px-2 py-0.5 rounded bg-[#B69A63]/20 text-[#493528] font-semibold">
+                                      Bestseller
+                                    </span>
+                                  )}
+                                </div>
+                                {item.malayalamName && (
+                                  <div className="font-malayalam text-[14px] text-[#596B45]">
+                                    {item.malayalamName}
+                                  </div>
+                                )}
+                                <div className="text-[14px] text-[#77736D] line-clamp-1 max-w-xs">
+                                  {item.description}
+                                </div>
+                              </div>
+                            </div>
+                          </th>
+                          <td data-label="Category" className="px-6 py-4 text-[#77736D]">
+                            {item.category}
+                          </td>
+                          <td data-label="Price" className="px-6 py-4 font-mono font-semibold text-[#20201E]">
+                            {editingPriceItem?.id === item.id ? (
+                              <div className="flex items-center justify-end sm:justify-start gap-1.5">
+                                <input
+                                  type="number"
+                                  value={editingPriceItem.price}
+                                  onChange={(e) =>
+                                    setEditingPriceItem({
+                                      id: item.id,
+                                      price: Number(e.target.value)
+                                    })
+                                  }
+                                  className="w-24 px-3 py-1.5 border border-[#596B45] rounded-lg text-[15px]"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    updateMenuItemPrice(item.id, editingPriceItem.price);
+                                    setEditingPriceItem(null);
+                                  }}
+                                  className="p-2 rounded-lg bg-[#596B45] text-[#F7F4EE]"
+                                  aria-label="Save price"
+                                >
+                                  <Check className="w-4 h-4" />
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setEditingPriceItem({ id: item.id, price: item.price })}
+                                className="text-[17px] hover:text-[#596B45] underline decoration-dotted underline-offset-4"
+                                title="Click for quick price edit"
+                              >
+                                ₹{item.price}
+                              </button>
+                            )}
+                          </td>
+                          <td data-label="Dietary" className="px-6 py-4">
+                            <span
+                              className={`text-[13px] font-semibold px-3 py-1 rounded-full ${
+                                item.isVeg
+                                  ? 'bg-[#596B45]/15 text-[#596B45]'
+                                  : 'bg-rose-100 text-rose-800'
+                              }`}
+                            >
+                              {item.isVeg ? 'Veg' : 'Non-Veg'}
+                            </span>
+                          </td>
+                          <td data-label="Availability" className="px-6 py-4">
+                            <button
+                              type="button"
+                              onClick={() => toggleItemAvailability(item.id)}
+                              className={`px-3.5 py-1.5 rounded-full text-[14px] font-semibold transition-colors inline-flex items-center gap-2 ${
+                                item.isAvailable
+                                  ? 'bg-[#596B45]/15 text-[#596B45] hover:bg-[#596B45]/25'
+                                  : 'bg-rose-100 text-rose-800 hover:bg-rose-200'
+                              }`}
+                            >
+                              <span
+                                className={`w-2 h-2 rounded-full ${
+                                  item.isAvailable ? 'bg-[#596B45]' : 'bg-rose-700'
+                                }`}
+                              />
+                              <span>{item.isAvailable ? 'In Stock' : 'Sold Out'}</span>
+                            </button>
+                          </td>
+                          <td data-label="Actions" className="px-6 py-4 text-right">
+                            <div className="inline-flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => toggleItemBestseller(item.id)}
+                                className={`p-2.5 rounded-xl border transition-colors ${
+                                  item.isBestseller
+                                    ? 'border-[#B69A63] bg-[#B69A63]/15 text-[#493528]'
+                                    : 'border-[#E2DBD0] text-[#77736D] hover:text-[#20201E]'
+                                }`}
+                                aria-label={`Toggle bestseller for ${item.name}`}
+                                title="Toggle Bestseller"
+                              >
+                                <Star className="w-4 h-4" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openEditDish(item)}
+                                className="p-2.5 rounded-xl border border-[#E2DBD0] hover:border-[#596B45] text-[#77736D] hover:text-[#20201E]"
+                                aria-label={`Edit dish ${item.name}`}
+                                title="Edit Dish Details"
+                              >
+                                <Edit2 className="w-4 h-4" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => deleteMenuItem(item.id)}
+                                className="p-2.5 rounded-xl border border-[#E2DBD0] hover:border-rose-400 text-[#77736D] hover:text-rose-700"
+                                aria-label={`Delete dish ${item.name}`}
+                                title="Delete Dish"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB: REVIEWS MANAGEMENT (Admin & Manager Only) */}
+          {activeTab === 'reviews' && (userRole === 'admin' || userRole === 'manager') && (
+            <div className="space-y-8">
+              <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+                <div className="space-y-1.5">
+                  <div className="type-eyebrow text-[#596B45]">Verified Guest Feedback</div>
+                  <h1 className="type-section text-[#20201E]">Food Ratings &amp; Reviews</h1>
+                  <p className="type-body text-[#77736D]">
+                    Inspect dine-in dish ratings stored in MongoDB and moderate reviews if needed.
+                  </p>
+                </div>
+                <div className="text-[14px] font-mono bg-white border border-[#E2DBD0] px-4 py-2.5 rounded-xl text-[#20201E]">
+                  {foodReviews.length} {foodReviews.length === 1 ? 'review' : 'reviews'} loaded
+                </div>
+              </div>
+
+              <div className="flex flex-col md:flex-row gap-3.5 items-stretch md:items-center justify-between">
+                <div className="relative flex-1 max-w-md">
+                  <Search className="w-4 h-4 text-[#77736D] absolute left-4 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={reviewSearch}
+                    onChange={(e) => setReviewSearch(e.target.value)}
+                    placeholder="Filter by dish name, table, or feedback..."
+                    className="w-full pl-11 pr-4 py-3 bg-white border border-[#E2DBD0] rounded-xl text-[15px] focus:border-[#596B45] focus:outline-none"
+                  />
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  {[
+                    { id: 'all', label: 'All Ratings' },
+                    { id: '5', label: '5 Stars' },
+                    { id: '4', label: '4 Stars' },
+                    { id: '3', label: '3 Stars' },
+                    { id: 'low', label: '1–2 Stars' }
+                  ].map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() =>
+                        setReviewStarFilter(opt.id as 'all' | '5' | '4' | '3' | 'low')
+                      }
+                      className={`px-3.5 py-2 rounded-xl text-[13px] font-medium border transition-colors ${
+                        reviewStarFilter === opt.id
+                          ? 'bg-[#596B45] text-[#F7F4EE] border-[#596B45]'
+                          : 'bg-white text-[#20201E] border-[#E2DBD0] hover:border-[#596B45]'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {(() => {
+                const q = reviewSearch.trim().toLowerCase();
+                const visibleReviews = foodReviews.filter((r) => {
+                  if (reviewStarFilter === '5' && r.rating !== 5) return false;
+                  if (reviewStarFilter === '4' && r.rating !== 4) return false;
+                  if (reviewStarFilter === '3' && r.rating !== 3) return false;
+                  if (reviewStarFilter === 'low' && r.rating > 2) return false;
+                  if (q) {
+                    const hay = `${r.foodName} ${r.review} table ${r.tableNumber} ${r.category || ''}`.toLowerCase();
+                    if (!hay.includes(q)) return false;
+                  }
+                  return true;
+                });
+
+                if (visibleReviews.length === 0) {
+                  return (
+                    <div className="editorial-card bg-white text-center py-12 space-y-2">
+                      <div className="text-[17px] font-semibold text-[#20201E]">No matching customer reviews</div>
+                      <p className="text-[14px] text-[#77736D]">
+                        Customer dish ratings submitted from the homepage menu appear here automatically.
+                      </p>
+                    </div>
+                  );
+                }
+
+                return (
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {visibleReviews.map((rev) => (
+                      <article
+                        key={rev.id}
+                        className="editorial-card bg-white flex flex-col justify-between gap-4"
+                      >
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="flex items-center gap-3 min-w-0">
+                            {rev.foodImage && (
+                              <img
+                                src={rev.foodImage}
+                                alt={rev.foodName}
+                                className="w-12 h-12 rounded-xl object-cover shrink-0 bg-[#EDE7DC]"
+                              />
+                            )}
+                            <div className="min-w-0">
+                              <h2 className="font-semibold text-[16px] text-[#20201E] truncate">
+                                {rev.foodName}
+                              </h2>
+                              <div className="text-[13px] text-[#77736D]">
+                                Table {rev.tableNumber} · {new Date(rev.createdAt).toLocaleDateString()}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-1 bg-amber-50 border border-amber-200 px-2.5 py-1 rounded-full shrink-0">
+                            <Star className="w-3.5 h-3.5 fill-amber-500 text-amber-500" />
+                            <span className="font-mono text-[13px] font-bold text-[#20201E]">
+                              {rev.rating}.0
+                            </span>
+                          </div>
+                        </div>
+
+                        <p className="text-[14px] text-[#20201E] leading-relaxed">
+                          {rev.review ? (
+                            `“${rev.review}”`
+                          ) : (
+                            <span className="text-[#77736D] italic">Rated without written feedback</span>
+                          )}
+                        </p>
+
+                        <div className="pt-3 border-t border-[#E2DBD0] flex items-center justify-between gap-3">
+                          <span className="text-[12px] uppercase tracking-wider text-[#596B45] font-semibold">
+                            {rev.category || 'Dish Rating'}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => void deleteFoodReview(rev.id)}
+                            className="inline-flex items-center gap-1.5 text-[13px] font-medium px-3 py-1.5 rounded-lg border border-rose-200 text-rose-700 hover:bg-rose-50 transition-colors"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            <span>Remove Review</span>
+                          </button>
+                        </div>
+                      </article>
+                    ))}
+                  </div>
+                );
+              })()}
+            </div>
+          )}
+
+          {/* TAB 4: GUEST DIRECTORY */}
+          {activeTab === 'customers' && (
+            <div className="space-y-8">
+              <div className="space-y-1.5">
+                <h1 className="type-section text-[#20201E]">Guest Directory</h1>
+                <p className="type-body text-[#77736D]">
+                  Guests compiled from live table orders and dining history.
+                </p>
+              </div>
+
+              <div className="bg-white rounded-2xl border border-[#E2DBD0] overflow-hidden p-4 sm:p-0">
+                <div
+                  tabIndex={0}
+                  role="region"
+                  aria-label="Guest directory"
+                  className="responsive-table-wrapper stack-on-narrow"
+                >
+                  <table className="w-full text-left text-[15px]">
+                    <thead className="bg-[#EDE7DC]/70 text-[#77736D] uppercase tracking-wider text-[13px]">
+                      <tr>
+                        <th className="px-6 py-4 border-b border-[#E2DBD0]">Guest Name</th>
+                        <th className="px-6 py-4 border-b border-[#E2DBD0]">Contact</th>
+                        <th className="px-6 py-4 border-b border-[#E2DBD0]">Last Table</th>
+                        <th className="px-6 py-4 border-b border-[#E2DBD0]">Orders</th>
+                        <th className="px-6 py-4 border-b border-[#E2DBD0]">Total Spend</th>
+                        <th className="px-6 py-4 border-b border-[#E2DBD0]">Last Visit</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#E2DBD0]/60">
+                      {customerDirectory.map((guest) => (
+                        <tr key={guest.name} className="hover:bg-[#F7F4EE]/60">
+                          <th data-label="Guest" className="px-6 py-4 font-semibold text-[#20201E]">
+                            {guest.name}
+                          </th>
+                          <td data-label="Contact" className="px-6 py-4 font-mono text-[#77736D]">
+                            {guest.phone}
+                          </td>
+                          <td data-label="Last Table" className="px-6 py-4">
+                            Table {guest.lastTable}
+                          </td>
+                          <td data-label="Orders" className="px-6 py-4 font-mono">
+                            {guest.orderCount}
+                          </td>
+                          <td data-label="Total Spend" className="px-6 py-4 font-mono font-semibold text-[#596B45]">
+                            ₹{guest.totalSpend.toFixed(2)}
+                          </td>
+                          <td data-label="Last Visit" className="px-6 py-4 text-[#77736D] font-mono text-[14px]">
+                            {new Date(guest.lastOrderAt).toLocaleTimeString([], {
+                              hour: '2-digit',
+                              minute: '2-digit'
+                            })}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB 5: PAYMENTS */}
+          {activeTab === 'payments' && <PaymentManager embedded />}
+
+          {/* TAB 6: ANALYTICS */}
+          {activeTab === 'analytics' && (
+            <div className="space-y-8">
+              <div className="space-y-1.5">
+                <h1 className="type-section text-[#20201E]">Hospitality Analytics</h1>
+                <p className="type-body text-[#77736D]">
+                  Computed live from current dining orders and menu items.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-7">
+                <div className="editorial-card bg-white space-y-5">
+                  <h2 className="type-card text-[#20201E]">Payment Channel Share</h2>
+                  <div className="space-y-4 text-[15px]">
+                    {[
+                      {
+                        label: 'Instant UPI QR',
+                        count: analyticsData.methodCounts.upi,
+                        color: 'bg-[#596B45]'
+                      },
+                      {
+                        label: 'Card Terminal',
+                        count: analyticsData.methodCounts.card,
+                        color: 'bg-[#B69A63]'
+                      },
+                      {
+                        label: 'Pay at Counter / Cash',
+                        count: analyticsData.methodCounts.counter + analyticsData.methodCounts.cash,
+                        color: 'bg-[#171715]'
+                      }
+                    ].map((row) => {
+                      const pct = Math.round((row.count / analyticsData.totalMethods) * 100);
+                      return (
+                        <div key={row.label}>
+                          <div className="flex justify-between text-[#77736D] mb-2">
+                            <span>{row.label}</span>
+                            <span className="font-mono font-semibold text-[#20201E]">
+                              {row.count} orders ({pct}%)
+                            </span>
+                          </div>
+                          <div className="w-full bg-[#EDE7DC] h-2.5 rounded-full overflow-hidden">
+                            <div
+                              className={`${row.color} h-full rounded-full transition-all duration-500`}
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="editorial-card bg-white space-y-5">
+                  <h2 className="type-card text-[#20201E]">Most Ordered Dishes</h2>
+                  <div className="divide-y divide-[#E2DBD0] text-[15px]">
+                    {analyticsData.topDishes.map((dish) => (
+                      <div key={dish.name} className="py-3.5 flex items-center justify-between gap-4">
+                        <span className="font-medium text-[#20201E] truncate">{dish.name}</span>
+                        <span className="font-mono text-[#77736D] shrink-0">
+                          {dish.qty} qty · <strong className="text-[#20201E]">₹{dish.revenue}</strong>
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="md:col-span-2 editorial-card bg-[#171715] text-[#F7F4EE] space-y-5">
+                  <h2 className="type-card text-[#F7F4EE]">Kitchen Pipeline Distribution</h2>
+                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-4">
+                    {Object.entries(analyticsData.statusCounts).map(([status, count]) => (
+                      <div
+                        key={status}
+                        className="p-5 rounded-xl bg-white/[0.06] border border-white/10"
+                      >
+                        <div className="text-[13px] uppercase tracking-[0.14em] text-[#B69A63]">
+                          {status}
+                        </div>
+                        <div className="text-3xl font-mono font-semibold mt-1.5">{count}</div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* TAB: TEAM & USERS (Admin Only) */}
+          {activeTab === 'users' && userRole === 'admin' && (
+            <div className="space-y-8">
+              <div className="space-y-1.5">
+                <div className="type-eyebrow text-[#596B45]">Role-Based Access Control</div>
+                <h1 className="type-section text-[#20201E]">Staff, Manager &amp; Admin Users</h1>
+                <p className="type-body text-[#77736D]">
+                  Create and manage bcrypt-secured staff accounts stored in MongoDB.
+                </p>
+              </div>
+
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  const res = await createStaffUser(newUserForm);
+                  if (res.ok) {
+                    setNewUserForm({ name: '', email: '', password: '', role: 'staff' });
+                  }
+                }}
+                className="editorial-card bg-white grid grid-cols-1 md:grid-cols-12 gap-3.5 text-[15px]"
+              >
+                <input
+                  type="text"
+                  required
+                  value={newUserForm.name}
+                  onChange={(e) => setNewUserForm({ ...newUserForm, name: e.target.value })}
+                  placeholder="Full Name"
+                  aria-label="New user name"
+                  className="md:col-span-3 px-4 py-3 bg-[#F7F4EE] border border-[#E2DBD0] rounded-xl"
+                />
+                <input
+                  type="email"
+                  required
+                  value={newUserForm.email}
+                  onChange={(e) => setNewUserForm({ ...newUserForm, email: e.target.value })}
+                  placeholder="user@adukkala.in"
+                  aria-label="New user email"
+                  className="md:col-span-3 px-4 py-3 bg-[#F7F4EE] border border-[#E2DBD0] rounded-xl"
+                />
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  value={newUserForm.password}
+                  onChange={(e) => setNewUserForm({ ...newUserForm, password: e.target.value })}
+                  placeholder="Password (min 6 chars)"
+                  aria-label="New user password"
+                  className="md:col-span-2 px-4 py-3 bg-[#F7F4EE] border border-[#E2DBD0] rounded-xl"
+                />
+                <select
+                  aria-label="New user role"
+                  value={newUserForm.role}
+                  onChange={(e) =>
+                    setNewUserForm({ ...newUserForm, role: e.target.value as 'staff' | 'manager' })
+                  }
+                  className="md:col-span-2 px-4 py-3 bg-[#F7F4EE] border border-[#E2DBD0] rounded-xl font-medium"
+                >
+                  <option value="staff">Staff</option>
+                  <option value="manager">Manager</option>
+                </select>
+                <button type="submit" className="md:col-span-2 btn-editorial-primary">
+                  Add User
+                </button>
+              </form>
+
+              <div className="space-y-3">
+                {staffUsers.map((u) => (
+                  <div
+                    key={u.id}
+                    className="editorial-card bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                  >
+                    <div>
+                      <div className="flex items-center gap-2.5">
+                        <span className="font-semibold text-[17px] text-[#20201E]">{u.name}</span>
+                        <span className="uppercase text-[12px] font-semibold px-2.5 py-0.5 rounded-full bg-[#B69A63]/20 text-[#493528]">
+                          {u.role}
+                        </span>
+                        <span
+                          className={`text-[12px] font-semibold px-2.5 py-0.5 rounded-full ${
+                            u.isActive ? 'bg-[#596B45]/15 text-[#596B45]' : 'bg-rose-100 text-rose-800'
+                          }`}
+                        >
+                          {u.isActive ? 'Active' : 'Disabled'}
+                        </span>
+                      </div>
+                      <div className="text-[14px] text-[#77736D] mt-0.5">{u.email}</div>
+                    </div>
+
+                    {u.id !== authUser?.id && u.role !== 'admin' && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <select
+                          aria-label={`Change role for ${u.name}`}
+                          value={u.role}
+                          onChange={(e) =>
+                            void updateStaffUserRole(u.id, e.target.value as 'staff' | 'manager')
+                          }
+                          className="px-3 py-2 rounded-xl border border-[#E2DBD0] bg-[#F7F4EE] text-[13px] font-medium"
+                        >
+                          <option value="staff">Staff</option>
+                          <option value="manager">Manager</option>
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => void toggleStaffUserStatus(u.id)}
+                          className="btn-editorial-secondary"
+                        >
+                          {u.isActive ? 'Disable Account' : 'Enable Account'}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* TAB 7: SETTINGS */}
+          {activeTab === 'settings' && (
+            <div className="space-y-8">
+              <div className="space-y-1.5">
+                <h1 className="type-section text-[#20201E]">Restaurant Settings</h1>
+                <p className="type-body text-[#77736D]">
+                  Configure venue identity, hours, and service policies.
+                </p>
+              </div>
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  updateWebsiteConfig(settingsForm);
+                  showToast('Restaurant profile settings updated.');
+                }}
+                className="editorial-card bg-white space-y-5 max-w-2xl text-[15px]"
+              >
+                <div>
+                  <label htmlFor="set-name" className="block font-semibold text-[#20201E] mb-2">
+                    Establishment Name
+                  </label>
+                  <input
+                    id="set-name"
+                    type="text"
+                    value={settingsForm.restaurantName}
+                    onChange={(e) =>
+                      setSettingsForm({ ...settingsForm, restaurantName: e.target.value })
+                    }
+                    className="w-full px-4 py-3.5 bg-[#F7F4EE] border border-[#E2DBD0] rounded-xl font-medium"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="set-ml-tagline" className="block font-semibold text-[#20201E] mb-2">
+                    Malayalam Tagline
+                  </label>
+                  <input
+                    id="set-ml-tagline"
+                    type="text"
+                    value={settingsForm.malayalamTagline}
+                    onChange={(e) =>
+                      setSettingsForm({ ...settingsForm, malayalamTagline: e.target.value })
+                    }
+                    className="w-full px-4 py-3.5 bg-[#F7F4EE] border border-[#E2DBD0] rounded-xl font-malayalam"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label htmlFor="set-phone" className="block font-semibold text-[#20201E] mb-2">
+                      Reservation Phone
+                    </label>
+                    <input
+                      id="set-phone"
+                      type="tel"
+                      value={settingsForm.phone}
+                      onChange={(e) => setSettingsForm({ ...settingsForm, phone: e.target.value })}
+                      placeholder="Configure contact number"
+                      className="w-full px-4 py-3.5 bg-[#F7F4EE] border border-[#E2DBD0] rounded-xl font-mono"
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor="set-email" className="block font-semibold text-[#20201E] mb-2">
+                      Contact Email
+                    </label>
+                    <input
+                      id="set-email"
+                      type="email"
+                      value={settingsForm.email}
+                      onChange={(e) => setSettingsForm({ ...settingsForm, email: e.target.value })}
+                      placeholder="Configure kitchen email"
+                      className="w-full px-4 py-3.5 bg-[#F7F4EE] border border-[#E2DBD0] rounded-xl"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label htmlFor="set-hours" className="block font-semibold text-[#20201E] mb-2">
+                    Opening Hours
+                  </label>
+                  <input
+                    id="set-hours"
+                    type="text"
+                    value={settingsForm.openingHours}
+                    onChange={(e) =>
+                      setSettingsForm({ ...settingsForm, openingHours: e.target.value })
+                    }
+                    className="w-full px-4 py-3.5 bg-[#F7F4EE] border border-[#E2DBD0] rounded-xl"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="set-delivery-areas" className="block font-semibold text-[#20201E] mb-2">
+                    Delivery Service Areas
+                  </label>
+                  <input
+                    id="set-delivery-areas"
+                    type="text"
+                    value={settingsForm.deliveryAreas}
+                    onChange={(e) =>
+                      setSettingsForm({ ...settingsForm, deliveryAreas: e.target.value })
+                    }
+                    className="w-full px-4 py-3.5 bg-[#F7F4EE] border border-[#E2DBD0] rounded-xl"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="set-address" className="block font-semibold text-[#20201E] mb-2">
+                    Address
+                  </label>
+                  <textarea
+                    id="set-address"
+                    rows={2}
+                    value={settingsForm.address}
+                    onChange={(e) =>
+                      setSettingsForm({ ...settingsForm, address: e.target.value })
+                    }
+                    className="w-full px-4 py-3.5 bg-[#F7F4EE] border border-[#E2DBD0] rounded-xl"
+                  />
+                </div>
+
+                <div className="p-5 bg-[#EDE7DC]/70 rounded-xl border border-[#E2DBD0] text-[#20201E] leading-relaxed">
+                  <strong>2-Minute Grace Policy:</strong> Active across all tables. Diners have 120 seconds to modify or cancel tickets before kitchen lock.
+                </div>
+
+                <button type="submit" className="btn-editorial-primary">
+                  Save Settings
+                </button>
+              </form>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Order Audit Modal */}
+      {selectedOrder && (
+        <ModalDialog
+          open={Boolean(selectedOrder)}
+          onClose={() => setSelectedOrder(null)}
+          labelledBy="owner-audit-title"
+          maxWidthClass="max-w-lg"
+        >
+          <div className="bg-white rounded-2xl border border-[#E2DBD0] shadow-2xl overflow-hidden">
+            <div className="p-6 sm:p-7 bg-[#171715] text-[#F7F4EE] flex items-center justify-between">
+              <div>
+                <h1 id="owner-audit-title" className="font-display text-3xl font-medium">
+                  Order Audit #{selectedOrder.id}
+                </h1>
+                <p className="text-[15px] text-[#A9A39A] mt-0.5">
+                  Table {selectedOrder.tableNumber} · {selectedOrder.customerName}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedOrder(null)}
+                aria-label="Close audit modal"
+                className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center"
+              >
+                <XCircle className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-6 sm:p-7 space-y-5 text-[15px]">
+              <div className="p-4 rounded-xl bg-[#F7F4EE] border border-[#E2DBD0] space-y-2.5">
+                <div className="flex justify-between">
+                  <span className="text-[#77736D]">Placed</span>
+                  <span className="font-mono font-medium">
+                    {new Date(selectedOrder.createdAt).toLocaleString()}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-[#77736D]">Payment</span>
+                  <span className="font-semibold uppercase text-[#596B45]">
+                    {selectedOrder.paymentStatus} via {selectedOrder.paymentMethod}
+                  </span>
+                </div>
+                {selectedOrder.transactionRef && (
+                  <div className="flex justify-between">
+                    <span className="text-[#77736D]">Reference</span>
+                    <span className="font-mono">{selectedOrder.transactionRef}</span>
+                  </div>
+                )}
+              </div>
+
+              <div className="border border-[#E2DBD0] rounded-xl p-5 space-y-2.5">
+                {selectedOrder.items.map((i, idx) => (
+                  <div
+                    key={idx}
+                    className="flex justify-between py-1.5 border-b border-[#E2DBD0]/60 last:border-none"
+                  >
+                    <span>
+                      {i.quantity}× {i.name}
+                    </span>
+                    <span className="font-mono font-semibold">₹{i.price * i.quantity}</span>
+                  </div>
+                ))}
+                <div className="pt-3 border-t border-[#E2DBD0] flex justify-between font-semibold text-[18px] text-[#20201E]">
+                  <span>Total Bill</span>
+                  <span className="font-mono">₹{selectedOrder.total.toFixed(2)}</span>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-3">
+                {selectedOrder.paymentStatus !== 'paid' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      updatePaymentStatus(selectedOrder.id, 'paid', 'counter');
+                      setSelectedOrder(null);
+                    }}
+                    className="btn-editorial-primary"
+                  >
+                    Mark Paid
+                  </button>
+                )}
+                {selectedOrder.status === 'pending' && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        updateOrderStatus(selectedOrder.id, 'accepted');
+                        setSelectedOrder(null);
+                      }}
+                      className="btn-editorial-dark"
+                    >
+                      Accept Order
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        updateOrderStatus(selectedOrder.id, 'rejected');
+                        setSelectedOrder(null);
+                      }}
+                      className="px-5 py-3 rounded-xl bg-rose-100 text-rose-800 font-semibold text-[15px]"
+                    >
+                      Reject
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+        </ModalDialog>
+      )}
+
+      {/* Add / Edit Kerala Dish Modal */}
+      <ModalDialog
+        open={isDishModalOpen}
+        onClose={() => setIsDishModalOpen(false)}
+        labelledBy="admin-dish-modal-title"
+        maxWidthClass="max-w-2xl"
+      >
+        <div className="bg-[#F7F4EE] rounded-2xl border border-[#E2DBD0] shadow-2xl overflow-hidden max-h-[92dvh] flex flex-col">
+          <div className="p-6 sm:p-7 bg-[#171715] text-[#F7F4EE] flex items-center justify-between">
+            <div>
+              <h1 id="admin-dish-modal-title" className="font-display text-3xl font-medium">
+                {editingDishId ? 'Edit Kerala Dish' : 'Add New Kerala Dish'}
+              </h1>
+              <p className="text-[15px] text-[#A9A39A] mt-0.5">
+                Published immediately to the live customer menu &amp; structured SEO schema.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setIsDishModalOpen(false)}
+              aria-label="Close dish dialog"
+              className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center"
+            >
+              <XCircle className="w-5 h-5" />
+            </button>
+          </div>
+
+          <form onSubmit={handleSaveDish} className="p-6 sm:p-7 overflow-y-auto space-y-5 text-[15px]">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label htmlFor="dish-name" className="block font-semibold text-[#20201E] mb-2">
+                  Dish Name
+                </label>
+                <input
+                  id="dish-name"
+                  type="text"
+                  required
+                  value={dishForm.name}
+                  onChange={(e) => setDishForm({ ...dishForm, name: e.target.value })}
+                  placeholder="e.g. Chemmeen Roast"
+                  className="w-full px-4 py-3 bg-white border border-[#E2DBD0] rounded-xl focus:border-[#596B45] focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="dish-ml-name" className="block font-semibold text-[#20201E] mb-2">
+                  Malayalam Name (Optional)
+                </label>
+                <input
+                  id="dish-ml-name"
+                  type="text"
+                  value={dishForm.malayalamName || ''}
+                  onChange={(e) => setDishForm({ ...dishForm, malayalamName: e.target.value })}
+                  placeholder="e.g. ചെമ്മീൻ റോസ്റ്റ്"
+                  className="w-full px-4 py-3 bg-white border border-[#E2DBD0] rounded-xl font-malayalam focus:border-[#596B45] focus:outline-none"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div>
+                <label htmlFor="dish-category" className="block font-semibold text-[#20201E] mb-2">
+                  Category
+                </label>
+                <select
+                  id="dish-category"
+                  value={dishForm.category}
+                  onChange={(e) => setDishForm({ ...dishForm, category: e.target.value })}
+                  className="w-full px-4 py-3 bg-white border border-[#E2DBD0] rounded-xl"
+                >
+                  {menuCategories
+                    .filter((c) => c !== 'All')
+                    .map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                </select>
+              </div>
+
+              <div>
+                <label htmlFor="dish-price" className="block font-semibold text-[#20201E] mb-2">
+                  Price (₹)
+                </label>
+                <input
+                  id="dish-price"
+                  type="number"
+                  min={1}
+                  required
+                  value={dishForm.price}
+                  onChange={(e) => setDishForm({ ...dishForm, price: Number(e.target.value) })}
+                  className="w-full px-4 py-3 bg-white border border-[#E2DBD0] rounded-xl font-mono"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="dish-region" className="block font-semibold text-[#20201E] mb-2">
+                  Region / Heritage
+                </label>
+                <input
+                  id="dish-region"
+                  type="text"
+                  value={dishForm.region || ''}
+                  onChange={(e) => setDishForm({ ...dishForm, region: e.target.value })}
+                  placeholder="Malabar / Kuttanad"
+                  className="w-full px-4 py-3 bg-white border border-[#E2DBD0] rounded-xl"
+                />
+              </div>
+            </div>
+
+            <div>
+              <label htmlFor="dish-desc" className="block font-semibold text-[#20201E] mb-2">
+                Editorial Description
+              </label>
+              <textarea
+                id="dish-desc"
+                rows={3}
+                value={dishForm.description}
+                onChange={(e) => setDishForm({ ...dishForm, description: e.target.value })}
+                placeholder="Describe spices, cooking method, and accompaniments..."
+                className="w-full px-4 py-3 bg-white border border-[#E2DBD0] rounded-xl focus:border-[#596B45] focus:outline-none"
+              />
+            </div>
+
+            {/* Image Upload & URL */}
+            <div className="p-4 rounded-xl bg-white border border-[#E2DBD0] space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <span className="font-semibold text-[#20201E]">Dish Photography</span>
+                <label className="btn-editorial-secondary cursor-pointer inline-flex items-center gap-2 py-2.5 px-4 text-[14px]">
+                  <Upload className="w-4 h-4" />
+                  <span>Upload Image</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={handleDishImageUpload}
+                    className="sr-only"
+                  />
+                </label>
+              </div>
+              <div className="flex items-center gap-4">
+                <img
+                  src={dishForm.image}
+                  alt={dishForm.name || 'Dish preview'}
+                  className="w-20 h-16 rounded-lg object-cover bg-[#EDE7DC] shrink-0 border border-[#E2DBD0]"
+                />
+                <input
+                  type="text"
+                  aria-label="Dish image path or URL"
+                  value={dishForm.image}
+                  onChange={(e) => setDishForm({ ...dishForm, image: e.target.value })}
+                  placeholder="/images/menu/dish-name.webp"
+                  className="flex-1 px-4 py-2.5 bg-[#F7F4EE] border border-[#E2DBD0] rounded-xl text-[14px] font-mono"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
+              <label className="flex items-center gap-2.5 p-3 rounded-xl bg-white border border-[#E2DBD0] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={dishForm.isVeg}
+                  onChange={(e) => setDishForm({ ...dishForm, isVeg: e.target.checked })}
+                  className="accent-[#596B45] w-4 h-4"
+                />
+                <span className="text-[14px] font-medium">Vegetarian</span>
+              </label>
+
+              <label className="flex items-center gap-2.5 p-3 rounded-xl bg-white border border-[#E2DBD0] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(dishForm.isBestseller)}
+                  onChange={(e) => setDishForm({ ...dishForm, isBestseller: e.target.checked })}
+                  className="accent-[#B69A63] w-4 h-4"
+                />
+                <span className="text-[14px] font-medium">Bestseller</span>
+              </label>
+
+              <label className="flex items-center gap-2.5 p-3 rounded-xl bg-white border border-[#E2DBD0] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(dishForm.isChefSpecial)}
+                  onChange={(e) => setDishForm({ ...dishForm, isChefSpecial: e.target.checked })}
+                  className="accent-[#493528] w-4 h-4"
+                />
+                <span className="text-[14px] font-medium">Chef&apos;s Pick</span>
+              </label>
+
+              <label className="flex items-center gap-2.5 p-3 rounded-xl bg-white border border-[#E2DBD0] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={dishForm.isAvailable}
+                  onChange={(e) => setDishForm({ ...dishForm, isAvailable: e.target.checked })}
+                  className="accent-[#596B45] w-4 h-4"
+                />
+                <span className="text-[14px] font-medium">In Stock</span>
+              </label>
+            </div>
+
+            <div className="flex justify-end gap-3 pt-3 border-t border-[#E2DBD0]">
+              <button
+                type="button"
+                onClick={() => setIsDishModalOpen(false)}
+                className="btn-editorial-secondary"
+              >
+                Cancel
+              </button>
+              <button type="submit" className="btn-editorial-primary">
+                {editingDishId ? 'Save Dish Changes' : 'Add Dish to Menu'}
+              </button>
+            </div>
+          </form>
+        </div>
+      </ModalDialog>
+    </div>
+  );
+};

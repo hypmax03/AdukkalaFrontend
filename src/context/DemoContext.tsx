@@ -1,0 +1,1417 @@
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
+import type {
+  MenuItem,
+  Order,
+  TableInfo,
+  WebsiteConfig,
+  WorkspaceType,
+  CartItem,
+  OrderStatus,
+  PaymentStatus,
+  PaymentMethod,
+  GuestProfile,
+  CategoryInfo,
+  AuthUser,
+  OwnerTabType,
+  UserRole,
+  CustomerDishRating,
+  FoodReviewRecord
+} from '../types';
+import {
+  INITIAL_CATEGORIES,
+  INITIAL_MENU_ITEMS,
+  INITIAL_TABLES,
+  INITIAL_WEBSITE_CONFIG
+} from '../data/initialData';
+import { apiRequest, ApiError } from '../utils/api';
+
+interface PlaceOrderResult {
+  ok: boolean;
+  orderId?: string;
+  error?: string;
+}
+
+interface DemoContextType {
+  // Navigation & Route Guarding
+  activeWorkspace: WorkspaceType;
+  setActiveWorkspace: (ws: WorkspaceType, targetOwnerTab?: OwnerTabType) => void;
+  ownerTab: OwnerTabType;
+  setOwnerTab: (tab: OwnerTabType) => void;
+  intendedPath: string | null;
+  lastDeniedPath: string | null;
+  getPermittedRouteForRole: (role: UserRole) => { workspace: WorkspaceType; ownerTab?: OwnerTabType; path: string };
+
+  // Auth
+  authUser: AuthUser | null;
+  authLoading: boolean;
+  loginStaff: (email: string, password: string) => Promise<{ ok: boolean; error?: string; user?: AuthUser }>;
+  logoutStaff: () => Promise<void>;
+  refreshAuth: () => Promise<AuthUser | null>;
+  staffUsers: AuthUser[];
+  loadStaffUsers: () => Promise<void>;
+  createStaffUser: (payload: { name: string; email: string; password: string; role: UserRole }) => Promise<{ ok: boolean; error?: string }>;
+  toggleStaffUserStatus: (userId: string) => Promise<void>;
+  updateStaffUserRole: (userId: string, role: 'manager' | 'staff') => Promise<void>;
+
+  // Table & Menu Selection
+  currentTable: string;
+  setCurrentTable: (tableId: string) => void;
+  requestedMenuCategory: string | null;
+  setRequestedMenuCategory: (cat: string | null) => void;
+  requestedCollection: string | null;
+  setRequestedCollection: (colId: string | null) => void;
+  requestedSearchQuery: string | null;
+  setRequestedSearchQuery: (q: string | null) => void;
+  requestedDietary: 'all' | 'veg' | 'non-veg' | 'bestseller' | 'special' | null;
+  setRequestedDietary: (d: 'all' | 'veg' | 'non-veg' | 'bestseller' | 'special' | null) => void;
+  openMenuWithCategory: (cat: string) => void;
+  openMenuWithCollection: (colId: string) => void;
+  openMenuWithSearch: (query: string) => void;
+  openMenuWithDietary: (diet: 'all' | 'veg' | 'non-veg' | 'bestseller' | 'special') => void;
+
+  // Categories & Menu Catalog (MongoDB synced)
+  categories: CategoryInfo[];
+  addCategory: (cat: { name: string; description: string; bannerImage?: string }) => Promise<void>;
+  deleteCategory: (id: string) => Promise<void>;
+  menuItems: MenuItem[];
+  tables: TableInfo[];
+  addMenuItem: (item: Omit<MenuItem, 'id'>) => Promise<void>;
+  updateMenuItem: (id: string, updates: Partial<MenuItem>) => Promise<void>;
+  deleteMenuItem: (id: string) => Promise<void>;
+  toggleItemAvailability: (id: string) => Promise<void>;
+  toggleItemBestseller: (id: string) => Promise<void>;
+  updateMenuItemPrice: (id: string, newPrice: number) => Promise<void>;
+  seedMenuCatalog: () => Promise<number>;
+  toggleTableActive: (id: string) => Promise<void>;
+
+  // Pending Order Selection (before Place Order)
+  cart: CartItem[];
+  addToCart: (item: MenuItem, quantity?: number, notes?: string) => void;
+  removeFromCart: (itemId: string) => void;
+  updateCartQuantity: (itemId: string, quantity: number) => void;
+  clearCart: () => void;
+  cartTotal: number;
+  cartTax: number;
+  cartGrandTotal: number;
+
+  // Optional Guest Pass preferences (never blocks Dine-In ordering)
+  guestProfile: GuestProfile;
+  updateGuestProfile: (updates: Partial<GuestProfile>) => void;
+  signOutGuest: () => void;
+
+  // Orders (MongoDB persisted)
+  orders: Order[];
+  activeOrderId: string | null;
+  setActiveOrderId: (id: string | null) => void;
+  refreshOrders: () => Promise<void>;
+  placeOrder: (options?: {
+    paymentPreference?: 'online' | 'restaurant';
+    orderType?: 'dine-in' | 'pickup' | 'delivery';
+    tableNumber?: string;
+    specialInstructions?: string;
+    idempotencyKey?: string;
+  }) => Promise<PlaceOrderResult>;
+  updateExistingOrder: (
+    orderId: string,
+    updatedItems: { menuItemId: string; name: string; price: number; quantity: number; isVeg: boolean }[],
+    newInstructions?: string
+  ) => Promise<void>;
+  cancelOrder: (orderId: string, reason?: string) => Promise<void>;
+  updateOrderStatus: (orderId: string, status: OrderStatus) => Promise<void>;
+  updatePaymentStatus: (
+    orderId: string,
+    status: PaymentStatus,
+    method?: PaymentMethod,
+    txnRef?: string
+  ) => Promise<void>;
+
+  // Timer controls
+  expireOrderTimer: (orderId: string) => void;
+  resetOrderTimer: (orderId: string) => void;
+  getOrderRemainingSeconds: (order: Order) => number;
+
+  // Website Config (MongoDB persisted)
+  websiteConfig: WebsiteConfig;
+  updateWebsiteConfig: (updates: Partial<WebsiteConfig>) => Promise<void>;
+  publishWebsite: () => Promise<void>;
+
+  // Food Ratings (MongoDB persisted)
+  myRatings: Record<string, CustomerDishRating>;
+  foodReviews: FoodReviewRecord[];
+  loadFoodReviews: () => Promise<void>;
+  deleteFoodReview: (ratingId: string) => Promise<void>;
+  submitFoodRating: (
+    foodItemId: string,
+    rating: number,
+    review?: string
+  ) => Promise<{
+    ok: boolean;
+    averageRating?: number;
+    ratingCount?: number;
+    updatedExisting?: boolean;
+    error?: string;
+  }>;
+
+  // Utilities
+  simulateIncomingOrder: () => Promise<void>;
+  resetDemoData: () => void;
+  toastMessage: string | null;
+  showToast: (msg: string) => void;
+}
+
+const DemoContext = createContext<DemoContextType | undefined>(undefined);
+
+const DRAFT_STORAGE_KEY = 'adukkala_draft_v2';
+const GUEST_SESSION_KEY = 'adukkala_guest_session_v1';
+
+function getOrCreateGuestSessionId(): string {
+  if (typeof window === 'undefined') return 'server-session';
+  try {
+    const existing = localStorage.getItem(GUEST_SESSION_KEY);
+    if (existing && existing.length >= 6) return existing;
+    const generated =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `guest-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    localStorage.setItem(GUEST_SESSION_KEY, generated);
+    return generated;
+  } catch {
+    return `guest-${Date.now()}`;
+  }
+}
+
+const DEFAULT_GUEST_PROFILE: GuestProfile = {
+  name: '',
+  phone: '',
+  email: '',
+  dietaryPreference: 'all',
+  diningMode: 'dine-in',
+  savedAddress: '',
+  isSignedIn: false
+};
+
+export function routeRolesFor(
+  ws: WorkspaceType,
+  ownerTab: OwnerTabType = 'overview'
+): UserRole[] | null {
+  if (ws === 'waiter') return ['admin', 'manager', 'staff'];
+  if (ws === 'qr') return ['admin', 'manager'];
+  if (ws === 'website') return ['admin'];
+  if (ws === 'owner') {
+    if (ownerTab === 'menu' || ownerTab === 'reviews') return ['admin', 'manager'];
+    if (ownerTab === 'orders') return ['admin', 'manager', 'staff'];
+    return ['admin'];
+  }
+  return null;
+}
+
+export function workspaceToPath(ws: WorkspaceType, ownerTab: OwnerTabType = 'overview'): string {
+  if (ws === 'landing') return '/';
+  if (ws === 'tracking') return '/orders';
+  if (ws === 'login') return '/login';
+  if (ws === 'unauthorized') return '/unauthorized';
+  if (ws === 'waiter') return '/staff/dashboard';
+  if (ws === 'qr') return '/admin/tables';
+  if (ws === 'website') return '/website';
+  if (ws === 'owner') {
+    if (ownerTab === 'orders') return '/admin/orders';
+    if (ownerTab === 'menu') return '/admin/foods';
+    if (ownerTab === 'reviews') return '/admin/reviews';
+    if (ownerTab === 'users') return '/admin/users';
+    if (ownerTab === 'settings') return '/admin/settings';
+    return '/admin/dashboard';
+  }
+  return '/';
+}
+
+function normalizeTableParam(raw: string | null): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (/^\d$/.test(trimmed)) {
+    const padded = `0${trimmed}`;
+    if (INITIAL_TABLES.some((t) => t.id === padded)) return padded;
+  }
+  return trimmed;
+}
+
+function buildHomepageRedirectFromMenuUrl(search: string): string {
+  const params = new URLSearchParams(search);
+  if (params.get('view') === 'menu') {
+    params.delete('view');
+  }
+  const qs = params.toString();
+  return qs ? `/?${qs}` : '/';
+}
+
+function parseLocationRoute(): {
+  workspace: WorkspaceType;
+  ownerTab: OwnerTabType;
+  tableParam: string | null;
+  isExplicitProtectedUrl: boolean;
+  pathRoleOverride: UserRole[] | null;
+  redirectHomeUrl: string | null;
+} {
+  if (typeof window === 'undefined') {
+    return {
+      workspace: 'landing',
+      ownerTab: 'overview',
+      tableParam: null,
+      isExplicitProtectedUrl: false,
+      pathRoleOverride: null,
+      redirectHomeUrl: null
+    };
+  }
+  const pathname = window.location.pathname.toLowerCase().replace(/\/+$/, '') || '/';
+  const params = new URLSearchParams(window.location.search);
+  const tableParam = normalizeTableParam(params.get('table'));
+  const viewParam = params.get('view');
+
+  if (pathname === '/login') {
+    return { workspace: 'login', ownerTab: 'overview', tableParam, isExplicitProtectedUrl: false, pathRoleOverride: null, redirectHomeUrl: null };
+  }
+  if (pathname === '/unauthorized' || pathname === '/403') {
+    return { workspace: 'unauthorized', ownerTab: 'overview', tableParam, isExplicitProtectedUrl: false, pathRoleOverride: null, redirectHomeUrl: null };
+  }
+  if (pathname === '/staff' || pathname === '/staff/dashboard') {
+    return { workspace: 'waiter', ownerTab: 'overview', tableParam, isExplicitProtectedUrl: true, pathRoleOverride: ['admin', 'manager', 'staff'], redirectHomeUrl: null };
+  }
+  if (pathname === '/staff/orders') {
+    return { workspace: 'owner', ownerTab: 'orders', tableParam, isExplicitProtectedUrl: true, pathRoleOverride: ['admin', 'manager', 'staff'], redirectHomeUrl: null };
+  }
+  if (pathname === '/manager' || pathname === '/manager/dashboard' || pathname === '/manager/orders') {
+    return { workspace: 'owner', ownerTab: 'orders', tableParam, isExplicitProtectedUrl: true, pathRoleOverride: ['admin', 'manager'], redirectHomeUrl: null };
+  }
+  if (pathname === '/manager/menu' || pathname === '/manager/foods' || pathname === '/manager/categories') {
+    return { workspace: 'owner', ownerTab: 'menu', tableParam, isExplicitProtectedUrl: true, pathRoleOverride: ['admin', 'manager'], redirectHomeUrl: null };
+  }
+  if (pathname === '/manager/reviews') {
+    return { workspace: 'owner', ownerTab: 'reviews', tableParam, isExplicitProtectedUrl: true, pathRoleOverride: ['admin', 'manager'], redirectHomeUrl: null };
+  }
+  if (pathname === '/manager/tables') {
+    return { workspace: 'qr', ownerTab: 'overview', tableParam, isExplicitProtectedUrl: true, pathRoleOverride: ['admin', 'manager'], redirectHomeUrl: null };
+  }
+  if (pathname === '/admin' || pathname === '/admin/dashboard') {
+    return { workspace: 'owner', ownerTab: 'overview', tableParam, isExplicitProtectedUrl: true, pathRoleOverride: ['admin'], redirectHomeUrl: null };
+  }
+  if (pathname === '/admin/users') {
+    return { workspace: 'owner', ownerTab: 'users', tableParam, isExplicitProtectedUrl: true, pathRoleOverride: ['admin'], redirectHomeUrl: null };
+  }
+  if (pathname === '/admin/menu' || pathname === '/admin/foods' || pathname === '/admin/categories') {
+    return { workspace: 'owner', ownerTab: 'menu', tableParam, isExplicitProtectedUrl: true, pathRoleOverride: ['admin', 'manager'], redirectHomeUrl: null };
+  }
+  if (pathname === '/admin/reviews') {
+    return { workspace: 'owner', ownerTab: 'reviews', tableParam, isExplicitProtectedUrl: true, pathRoleOverride: ['admin', 'manager'], redirectHomeUrl: null };
+  }
+  if (pathname === '/admin/tables') {
+    return { workspace: 'qr', ownerTab: 'overview', tableParam, isExplicitProtectedUrl: true, pathRoleOverride: ['admin', 'manager'], redirectHomeUrl: null };
+  }
+  if (pathname === '/admin/orders') {
+    return { workspace: 'owner', ownerTab: 'orders', tableParam, isExplicitProtectedUrl: true, pathRoleOverride: ['admin', 'manager', 'staff'], redirectHomeUrl: null };
+  }
+  if (pathname === '/admin/settings') {
+    return { workspace: 'owner', ownerTab: 'settings', tableParam, isExplicitProtectedUrl: true, pathRoleOverride: ['admin'], redirectHomeUrl: null };
+  }
+  if (pathname === '/website') {
+    return { workspace: 'website', ownerTab: 'overview', tableParam, isExplicitProtectedUrl: true, pathRoleOverride: ['admin'], redirectHomeUrl: null };
+  }
+  if (pathname === '/orders') {
+    return { workspace: 'tracking', ownerTab: 'overview', tableParam, isExplicitProtectedUrl: false, pathRoleOverride: null, redirectHomeUrl: null };
+  }
+
+  // Legacy /menu or ?view=menu QR deep links redirect cleanly to / preserving all query params
+  if (pathname === '/menu' || viewParam === 'menu') {
+    return {
+      workspace: 'landing',
+      ownerTab: 'overview',
+      tableParam,
+      isExplicitProtectedUrl: false,
+      pathRoleOverride: null,
+      redirectHomeUrl: buildHomepageRedirectFromMenuUrl(window.location.search)
+    };
+  }
+
+  const validWorkspaces: WorkspaceType[] = [
+    'landing',
+    'tracking',
+    'waiter',
+    'owner',
+    'qr',
+    'website',
+    'login',
+    'unauthorized'
+  ];
+  if (viewParam && validWorkspaces.includes(viewParam as WorkspaceType)) {
+    const ws = viewParam as WorkspaceType;
+    return {
+      workspace: ws,
+      ownerTab: 'overview',
+      tableParam,
+      isExplicitProtectedUrl: routeRolesFor(ws, 'overview') !== null,
+      pathRoleOverride: null,
+      redirectHomeUrl: null
+    };
+  }
+  if (tableParam) {
+    return { workspace: 'landing', ownerTab: 'overview', tableParam, isExplicitProtectedUrl: false, pathRoleOverride: null, redirectHomeUrl: null };
+  }
+  return { workspace: 'landing', ownerTab: 'overview', tableParam: null, isExplicitProtectedUrl: false, pathRoleOverride: null, redirectHomeUrl: null };
+}
+
+function loadDraftState() {
+  try {
+    const raw = localStorage.getItem(DRAFT_STORAGE_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const initialRoute = parseLocationRoute();
+  const savedDraft = loadDraftState();
+
+  const [requestedWorkspace, setRequestedWorkspace] = useState<WorkspaceType>(initialRoute.workspace);
+  const [ownerTab, setOwnerTabState] = useState<OwnerTabType>(initialRoute.ownerTab);
+  const [pathRoleOverride, setPathRoleOverride] = useState<UserRole[] | null>(
+    initialRoute.pathRoleOverride
+  );
+  const [intendedPath, setIntendedPath] = useState<string | null>(
+    initialRoute.isExplicitProtectedUrl ? window.location.pathname + window.location.search : null
+  );
+  const [lastDeniedPath, setLastDeniedPath] = useState<string | null>(
+    initialRoute.isExplicitProtectedUrl ? window.location.pathname + window.location.search : null
+  );
+
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [authLoading, setAuthLoading] = useState<boolean>(true);
+  const [staffUsers, setStaffUsers] = useState<AuthUser[]>([]);
+
+  const [currentTable, setCurrentTableState] = useState<string>(
+    initialRoute.tableParam || savedDraft?.currentTable || '08'
+  );
+  const [categories, setCategories] = useState<CategoryInfo[]>(INITIAL_CATEGORIES);
+  const [menuItems, setMenuItems] = useState<MenuItem[]>(INITIAL_MENU_ITEMS);
+  const [tables, setTables] = useState<TableInfo[]>(INITIAL_TABLES);
+  const [orders, setOrders] = useState<Order[]>([]);
+  const [activeOrderId, setActiveOrderId] = useState<string | null>(savedDraft?.activeOrderId || null);
+  const [cart, setCart] = useState<CartItem[]>(Array.isArray(savedDraft?.cart) ? savedDraft.cart : []);
+  const [websiteConfig, setWebsiteConfig] = useState<WebsiteConfig>(INITIAL_WEBSITE_CONFIG);
+  const [guestProfile, setGuestProfile] = useState<GuestProfile>(
+    savedDraft?.guestProfile || DEFAULT_GUEST_PROFILE
+  );
+  const [guestSessionId] = useState<string>(() => getOrCreateGuestSessionId());
+  const [myRatings, setMyRatings] = useState<Record<string, CustomerDishRating>>({});
+  const [foodReviews, setFoodReviews] = useState<FoodReviewRecord[]>([]);
+  const [requestedMenuCategory, setRequestedMenuCategory] = useState<string | null>(null);
+  const [requestedCollection, setRequestedCollection] = useState<string | null>(null);
+  const [requestedSearchQuery, setRequestedSearchQuery] = useState<string | null>(null);
+  const [requestedDietary, setRequestedDietary] = useState<
+    'all' | 'veg' | 'non-veg' | 'bestseller' | 'special' | null
+  >(null);
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const pendingSubmitRef = useRef<boolean>(false);
+
+  const showToast = useCallback((msg: string) => {
+    setToastMessage(msg);
+    setTimeout(() => {
+      setToastMessage((prev) => (prev === msg ? null : prev));
+    }, 3800);
+  }, []);
+
+  const getPermittedRouteForRole = useCallback(
+    (role: UserRole): { workspace: WorkspaceType; ownerTab?: OwnerTabType; path: string } => {
+      if (role === 'admin') {
+        return { workspace: 'owner', ownerTab: 'overview', path: '/admin/dashboard' };
+      }
+      if (role === 'manager') {
+        return { workspace: 'owner', ownerTab: 'orders', path: '/admin/orders' };
+      }
+      return { workspace: 'waiter', path: '/staff/dashboard' };
+    },
+    []
+  );
+
+  // Enforce route protection cleanly
+  const requiredRoles = pathRoleOverride ?? routeRolesFor(requestedWorkspace, ownerTab);
+  let activeWorkspace: WorkspaceType = requestedWorkspace;
+  if (requiredRoles && !authLoading) {
+    if (!authUser) {
+      activeWorkspace = 'login';
+    } else if (!requiredRoles.includes(authUser.role)) {
+      activeWorkspace = 'unauthorized';
+    }
+  }
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || authLoading) return;
+    if (activeWorkspace === 'login' && window.location.pathname !== '/login') {
+      window.history.replaceState({}, '', '/login');
+    } else if (activeWorkspace === 'unauthorized' && window.location.pathname !== '/unauthorized') {
+      window.history.replaceState({}, '', '/unauthorized');
+    }
+  }, [activeWorkspace, authLoading]);
+
+  const syncBrowserUrl = useCallback(
+    (ws: WorkspaceType, tab: OwnerTabType, tableId?: string) => {
+      if (typeof window === 'undefined') return;
+      const targetPath = workspaceToPath(ws, tab);
+      const currentParams = new URLSearchParams(window.location.search);
+      const shouldKeepTable = ws === 'landing' && (currentParams.has('table') || Boolean(tableId));
+      let url = targetPath;
+      if (shouldKeepTable && tableId) {
+        currentParams.set('table', tableId);
+        currentParams.delete('view');
+        const qs = currentParams.toString();
+        url = qs ? `${targetPath}?${qs}` : targetPath;
+      }
+      if (window.location.pathname + window.location.search !== url) {
+        window.history.pushState({ ws, tab }, '', url);
+      }
+    },
+    []
+  );
+
+  const setActiveWorkspace = useCallback(
+    (ws: WorkspaceType, targetOwnerTab?: OwnerTabType) => {
+      const nextTab = targetOwnerTab ?? (ws === 'owner' ? ownerTab : 'overview');
+      const roles = routeRolesFor(ws, nextTab);
+
+      if (roles && !authLoading) {
+        if (!authUser) {
+          setIntendedPath(workspaceToPath(ws, nextTab));
+          setRequestedWorkspace('login');
+          syncBrowserUrl('login', 'overview');
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+          return;
+        }
+        if (!roles.includes(authUser.role)) {
+          setLastDeniedPath(workspaceToPath(ws, nextTab));
+          setRequestedWorkspace('unauthorized');
+          syncBrowserUrl('unauthorized', 'overview');
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+          return;
+        }
+      }
+
+      if (targetOwnerTab) setOwnerTabState(targetOwnerTab);
+      setPathRoleOverride(null);
+      setRequestedWorkspace(ws);
+      syncBrowserUrl(ws, nextTab, currentTable);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [authLoading, authUser, currentTable, ownerTab, syncBrowserUrl]
+  );
+
+  const setOwnerTab = useCallback(
+    (tab: OwnerTabType) => {
+      const roles = routeRolesFor('owner', tab);
+      if (roles && authUser && !roles.includes(authUser.role)) {
+        setLastDeniedPath(workspaceToPath('owner', tab));
+        setRequestedWorkspace('unauthorized');
+        syncBrowserUrl('unauthorized', 'overview');
+        return;
+      }
+      setPathRoleOverride(null);
+      setOwnerTabState(tab);
+      if (requestedWorkspace === 'owner') {
+        syncBrowserUrl('owner', tab);
+      }
+    },
+    [authUser, requestedWorkspace, syncBrowserUrl]
+  );
+
+  // Redirect legacy /menu URLs to / preserving query params, and sync back/forward navigation
+  useEffect(() => {
+    if (initialRoute.redirectHomeUrl && typeof window !== 'undefined') {
+      window.history.replaceState({}, '', initialRoute.redirectHomeUrl);
+    }
+    const onPopState = () => {
+      const parsed = parseLocationRoute();
+      if (parsed.redirectHomeUrl && typeof window !== 'undefined') {
+        window.history.replaceState({}, '', parsed.redirectHomeUrl);
+      }
+      setPathRoleOverride(parsed.pathRoleOverride);
+      if (parsed.isExplicitProtectedUrl) {
+        setLastDeniedPath(window.location.pathname + window.location.search);
+      }
+      setOwnerTabState(parsed.ownerTab);
+      setRequestedWorkspace(parsed.workspace);
+      if (parsed.tableParam) setCurrentTableState(parsed.tableParam);
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [initialRoute.redirectHomeUrl]);
+
+  // Persist customer draft selection & table ID locally (never fake orders)
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        DRAFT_STORAGE_KEY,
+        JSON.stringify({
+          currentTable,
+          activeOrderId,
+          cart,
+          guestProfile
+        })
+      );
+    } catch {
+      // ignore
+    }
+  }, [currentTable, activeOrderId, cart, guestProfile]);
+
+  const refreshOrders = useCallback(
+    async (userOverride?: AuthUser | null) => {
+      const activeUser = userOverride !== undefined ? userOverride : authUser;
+      try {
+        if (activeUser && ['admin', 'manager', 'staff'].includes(activeUser.role)) {
+          const data = await apiRequest<{ orders: Order[] }>('/api/orders');
+          setOrders(data.orders || []);
+        } else {
+          const data = await apiRequest<{ orders: Order[] }>(
+            `/api/orders/table/${encodeURIComponent(currentTable)}`
+          );
+          setOrders(data.orders || []);
+        }
+      } catch {
+        // Ignore transient polling errors cleanly
+      }
+    },
+    [authUser, currentTable]
+  );
+
+  const refreshAuth = useCallback(async (): Promise<AuthUser | null> => {
+    try {
+      const data = await apiRequest<{ user: AuthUser }>('/api/auth/me');
+      setAuthUser(data.user);
+      return data.user;
+    } catch {
+      setAuthUser(null);
+      return null;
+    } finally {
+      setAuthLoading(false);
+    }
+  }, []);
+
+  // Initial hydrate from MongoDB API
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      const [menuRes, tablesRes, settingsRes, myRatingsRes, meUser] = await Promise.all([
+        apiRequest<{ categories: CategoryInfo[]; items: MenuItem[] }>('/api/menu').catch(() => null),
+        apiRequest<{ tables: TableInfo[] }>('/api/tables').catch(() => null),
+        apiRequest<{ websiteConfig: WebsiteConfig }>('/api/settings').catch(() => null),
+        apiRequest<{ ratings: Record<string, CustomerDishRating> }>(
+          `/api/ratings/mine?sessionId=${encodeURIComponent(guestSessionId)}`
+        ).catch(() => null),
+        refreshAuth()
+      ]);
+
+      if (!active) return;
+      if (menuRes) {
+        if (Array.isArray(menuRes.categories) && menuRes.categories.length > 0) {
+          setCategories(menuRes.categories);
+        }
+        if (Array.isArray(menuRes.items) && menuRes.items.length > 0) {
+          setMenuItems(menuRes.items);
+        }
+      }
+      if (tablesRes && Array.isArray(tablesRes.tables) && tablesRes.tables.length > 0) {
+        setTables(tablesRes.tables);
+      }
+      if (settingsRes?.websiteConfig) {
+        setWebsiteConfig((prev) => ({ ...prev, ...settingsRes.websiteConfig }));
+      }
+      if (myRatingsRes?.ratings) {
+        setMyRatings(myRatingsRes.ratings);
+      }
+      await refreshOrders(meUser);
+    })();
+    return () => {
+      active = false;
+    };
+  }, [guestSessionId, refreshAuth, refreshOrders]);
+
+  // Real-time refresh when signed in as Kitchen / Manager / Admin (4s poll + BroadcastChannel)
+  useEffect(() => {
+    const channel =
+      typeof window !== 'undefined' && 'BroadcastChannel' in window
+        ? new BroadcastChannel('adukkala_orders_channel')
+        : null;
+
+    const handleBroadcast = (ev: MessageEvent) => {
+      if (ev.data?.type === 'ORDERS_UPDATED') {
+        void refreshOrders();
+      }
+    };
+    channel?.addEventListener('message', handleBroadcast);
+
+    const timer = setInterval(() => {
+      if (
+        authUser ||
+        activeWorkspace === 'tracking' ||
+        activeWorkspace === 'landing'
+      ) {
+        void refreshOrders();
+      }
+    }, 4500);
+
+    return () => {
+      clearInterval(timer);
+      channel?.removeEventListener('message', handleBroadcast);
+      channel?.close();
+    };
+  }, [authUser, activeWorkspace, refreshOrders]);
+
+  const notifyOrderSync = () => {
+    if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
+      const bc = new BroadcastChannel('adukkala_orders_channel');
+      bc.postMessage({ type: 'ORDERS_UPDATED' });
+      bc.close();
+    }
+  };
+
+  const setCurrentTable = useCallback(
+    (tableId: string) => {
+      const normalized = normalizeTableParam(tableId) || tableId;
+      setCurrentTableState(normalized);
+      if (requestedWorkspace === 'landing') {
+        syncBrowserUrl('landing', ownerTab, normalized);
+      }
+      if (!authUser) {
+        void apiRequest<{ orders: Order[] }>(`/api/orders/table/${encodeURIComponent(normalized)}`)
+          .then((res) => setOrders(res.orders || []))
+          .catch(() => { });
+      }
+    },
+    [authUser, ownerTab, requestedWorkspace, syncBrowserUrl]
+  );
+
+  // Auth Actions
+  const loginStaff = async (email: string, password: string) => {
+    try {
+      const data = await apiRequest<{ user: AuthUser }>('/api/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({ email, password })
+      });
+      setAuthUser(data.user);
+      setAuthLoading(false);
+      await refreshOrders(data.user);
+
+      // Navigate to intended path if authorized, otherwise user's permitted dashboard
+      let nextWs: WorkspaceType;
+      let nextTab: OwnerTabType = 'overview';
+
+      if (intendedPath) {
+        const tempUrl = new URL(intendedPath, window.location.origin);
+        window.history.replaceState({}, '', tempUrl.pathname + tempUrl.search);
+        const parsed = parseLocationRoute();
+        const allowed = parsed.pathRoleOverride ?? routeRolesFor(parsed.workspace, parsed.ownerTab);
+        if (!allowed || allowed.includes(data.user.role)) {
+          nextWs = parsed.workspace;
+          nextTab = parsed.ownerTab;
+        } else {
+          const permitted = getPermittedRouteForRole(data.user.role);
+          nextWs = permitted.workspace;
+          nextTab = permitted.ownerTab || 'overview';
+        }
+        setIntendedPath(null);
+      } else {
+        const permitted = getPermittedRouteForRole(data.user.role);
+        nextWs = permitted.workspace;
+        nextTab = permitted.ownerTab || 'overview';
+      }
+
+      setOwnerTabState(nextTab);
+      setRequestedWorkspace(nextWs);
+      syncBrowserUrl(nextWs, nextTab);
+      showToast(`Signed in as ${data.user.name} (${data.user.role.toUpperCase()})`);
+      return { ok: true, user: data.user };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Login failed.';
+      return { ok: false, error: message };
+    }
+  };
+
+  const logoutStaff = async () => {
+    try {
+      await apiRequest('/api/auth/logout', { method: 'POST' });
+    } catch {
+      // ignore
+    }
+    setAuthUser(null);
+    setStaffUsers([]);
+    setFoodReviews([]);
+    setPathRoleOverride(null);
+    setRequestedWorkspace('login');
+    syncBrowserUrl('login', 'overview');
+    await refreshOrders(null);
+    showToast('Logged out successfully.');
+  };
+
+  const loadStaffUsers = useCallback(async () => {
+    try {
+      const res = await apiRequest<{ users: AuthUser[] }>('/api/users');
+      setStaffUsers(res.users || []);
+    } catch (err) {
+      if (err instanceof ApiError) showToast(err.message);
+    }
+  }, [showToast]);
+
+  const createStaffUser = async (payload: {
+    name: string;
+    email: string;
+    password: string;
+    role: UserRole;
+  }) => {
+    try {
+      const res = await apiRequest<{ user: AuthUser }>('/api/users', {
+        method: 'POST',
+        body: JSON.stringify(payload)
+      });
+      setStaffUsers((prev) => [...prev, res.user]);
+      showToast(`Created ${res.user.role} account for ${res.user.name}`);
+      return { ok: true };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Failed to create user';
+      showToast(msg);
+      return { ok: false, error: msg };
+    }
+  };
+
+  const toggleStaffUserStatus = async (userId: string) => {
+    try {
+      const res = await apiRequest<{ user: AuthUser }>(`/api/users/${userId}/toggle`, {
+        method: 'PATCH'
+      });
+      setStaffUsers((prev) => prev.map((u) => (u.id === userId ? res.user : u)));
+      showToast(`Updated account status for ${res.user.name}`);
+    } catch (err) {
+      if (err instanceof ApiError) showToast(err.message);
+    }
+  };
+
+  const updateStaffUserRole = async (userId: string, role: 'manager' | 'staff') => {
+    try {
+      const res = await apiRequest<{ user: AuthUser }>(`/api/users/${userId}/role`, {
+        method: 'PATCH',
+        body: JSON.stringify({ role })
+      });
+      setStaffUsers((prev) => prev.map((u) => (u.id === userId ? res.user : u)));
+      showToast(`Updated ${res.user.name} role to ${res.user.role.toUpperCase()}`);
+    } catch (err) {
+      if (err instanceof ApiError) showToast(err.message);
+    }
+  };
+
+  const scrollToHomepageMenu = () => {
+    if (typeof window === 'undefined') return;
+    setTimeout(() => {
+      const isMobile = window.innerWidth < 768;
+      const target = document.getElementById(isMobile ? 'home-menu-mobile' : 'home-menu-desktop');
+      target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 80);
+  };
+
+  const openMenuWithCategory = (cat: string) => {
+    setRequestedCollection(null);
+    setRequestedSearchQuery(null);
+    setRequestedDietary(null);
+    setRequestedMenuCategory(cat);
+    if (activeWorkspace !== 'landing') {
+      setActiveWorkspace('landing');
+    }
+    scrollToHomepageMenu();
+  };
+
+  const openMenuWithCollection = (colId: string) => {
+    setRequestedMenuCategory(null);
+    setRequestedSearchQuery(null);
+    setRequestedDietary(null);
+    setRequestedCollection(colId);
+    if (activeWorkspace !== 'landing') {
+      setActiveWorkspace('landing');
+    }
+    scrollToHomepageMenu();
+  };
+
+  const openMenuWithSearch = (query: string) => {
+    setRequestedMenuCategory(null);
+    setRequestedCollection(null);
+    setRequestedDietary(null);
+    setRequestedSearchQuery(query);
+    if (activeWorkspace !== 'landing') {
+      setActiveWorkspace('landing');
+    }
+    scrollToHomepageMenu();
+  };
+
+  const openMenuWithDietary = (diet: 'all' | 'veg' | 'non-veg' | 'bestseller' | 'special') => {
+    setRequestedMenuCategory(null);
+    setRequestedCollection(null);
+    setRequestedSearchQuery(null);
+    setRequestedDietary(diet);
+    if (activeWorkspace !== 'landing') {
+      setActiveWorkspace('landing');
+    }
+    scrollToHomepageMenu();
+  };
+
+  const updateGuestProfile = (updates: Partial<GuestProfile>) => {
+    setGuestProfile((prev) => ({ ...prev, ...updates }));
+  };
+
+  const signOutGuest = () => {
+    setGuestProfile(DEFAULT_GUEST_PROFILE);
+    showToast('Guest dining pass cleared');
+  };
+
+  // Pending Order Selection Operations (prevent < 1 when updating quantity directly)
+  const addToCart = (item: MenuItem, qty: number = 1, notes?: string) => {
+    if (!item.isAvailable) {
+      showToast(`Sorry, ${item.name} is currently unavailable.`);
+      return;
+    }
+    const safeQty = Math.max(1, Math.floor(qty));
+    setCart((prev) => {
+      const existing = prev.find((ci) => ci.menuItem.id === item.id);
+      if (existing) {
+        return prev.map((ci) =>
+          ci.menuItem.id === item.id
+            ? {
+              ...ci,
+              quantity: ci.quantity + safeQty,
+              notes: notes !== undefined ? notes : ci.notes
+            }
+            : ci
+        );
+      }
+      return [...prev, { menuItem: item, quantity: safeQty, notes }];
+    });
+    showToast(`Added ${item.name} to your order`);
+  };
+
+  const removeFromCart = (itemId: string) => {
+    setCart((prev) => prev.filter((ci) => ci.menuItem.id !== itemId));
+  };
+
+  const updateCartQuantity = (itemId: string, quantity: number) => {
+    const clamped = Math.max(1, Math.floor(quantity));
+    setCart((prev) =>
+      prev.map((ci) => (ci.menuItem.id === itemId ? { ...ci, quantity: clamped } : ci))
+    );
+  };
+
+  const clearCart = () => setCart([]);
+
+  const cartTotal = cart.reduce((sum, ci) => sum + ci.menuItem.price * ci.quantity, 0);
+  const cartTax = Number((cartTotal * 0.05).toFixed(2));
+  const cartGrandTotal = Number((cartTotal + cartTax).toFixed(2));
+
+  // Categories & Menu CRUD (MongoDB-backed)
+  const addCategory = async (cat: { name: string; description: string; bannerImage?: string }) => {
+    try {
+      const res = await apiRequest<{ category: CategoryInfo }>('/api/categories', {
+        method: 'POST',
+        body: JSON.stringify(cat)
+      });
+      setCategories((prev) => [...prev, res.category]);
+      showToast(`Added category "${res.category.name}"`);
+    } catch (err) {
+      if (err instanceof ApiError) showToast(err.message);
+    }
+  };
+
+  const deleteCategory = async (id: string) => {
+    try {
+      await apiRequest(`/api/categories/${id}`, { method: 'DELETE' });
+      setCategories((prev) => prev.filter((c) => c.id !== id));
+      showToast('Category deleted.');
+    } catch (err) {
+      if (err instanceof ApiError) showToast(err.message);
+    }
+  };
+
+  const addMenuItem = async (item: Omit<MenuItem, 'id'>) => {
+    try {
+      const res = await apiRequest<{ item: MenuItem }>('/api/menu', {
+        method: 'POST',
+        body: JSON.stringify(item)
+      });
+      setMenuItems((prev) => [res.item, ...prev]);
+      showToast(`Added "${res.item.name}" to ADUKKALA menu.`);
+    } catch (err) {
+      if (err instanceof ApiError) showToast(err.message);
+    }
+  };
+
+  const updateMenuItem = async (id: string, updates: Partial<MenuItem>) => {
+    try {
+      const res = await apiRequest<{ item: MenuItem }>(`/api/menu/${id}`, {
+        method: 'PUT',
+        body: JSON.stringify(updates)
+      });
+      setMenuItems((prev) => prev.map((m) => (m.id === id ? res.item : m)));
+      showToast('Dish updated in menu.');
+    } catch (err) {
+      if (err instanceof ApiError) showToast(err.message);
+    }
+  };
+
+  const deleteMenuItem = async (id: string) => {
+    try {
+      await apiRequest(`/api/menu/${id}`, { method: 'DELETE' });
+      setMenuItems((prev) => prev.filter((m) => m.id !== id));
+      setCart((prev) => prev.filter((ci) => ci.menuItem.id !== id));
+      showToast('Dish removed from menu.');
+    } catch (err) {
+      if (err instanceof ApiError) showToast(err.message);
+    }
+  };
+
+  const toggleItemAvailability = async (id: string) => {
+    try {
+      const res = await apiRequest<{ item: MenuItem }>(`/api/menu/${id}/availability`, {
+        method: 'PATCH'
+      });
+      setMenuItems((prev) => prev.map((m) => (m.id === id ? res.item : m)));
+      showToast(
+        `${res.item.name} is now ${res.item.isAvailable ? 'Available' : 'Sold Out'}`
+      );
+    } catch (err) {
+      if (err instanceof ApiError) showToast(err.message);
+    }
+  };
+
+  const toggleItemBestseller = async (id: string) => {
+    try {
+      const res = await apiRequest<{ item: MenuItem }>(`/api/menu/${id}/bestseller`, {
+        method: 'PATCH'
+      });
+      setMenuItems((prev) => prev.map((m) => (m.id === id ? res.item : m)));
+    } catch (err) {
+      if (err instanceof ApiError) showToast(err.message);
+    }
+  };
+
+  const updateMenuItemPrice = async (id: string, newPrice: number) => {
+    if (isNaN(newPrice) || newPrice <= 0) return;
+    await updateMenuItem(id, { price: newPrice });
+  };
+
+  const seedMenuCatalog = async (): Promise<number> => {
+    try {
+      const res = await apiRequest<{ added: number; items: MenuItem[] }>('/api/menu/seed', {
+        method: 'POST'
+      });
+      setMenuItems(res.items || []);
+      showToast(
+        res.added > 0
+          ? `Synced ${res.added} authentic Kerala dishes to MongoDB.`
+          : 'All authentic Kerala dishes are already present.'
+      );
+      return res.added;
+    } catch (err) {
+      if (err instanceof ApiError) showToast(err.message);
+      return 0;
+    }
+  };
+
+  const toggleTableActive = async (id: string) => {
+    try {
+      const res = await apiRequest<{ table: TableInfo }>(`/api/tables/${id}/toggle`, {
+        method: 'PATCH'
+      });
+      setTables((prev) => prev.map((t) => (t.id === id ? res.table : t)));
+    } catch (err) {
+      if (err instanceof ApiError) showToast(err.message);
+    }
+  };
+
+  // Real Backend Order Placement (MongoDB persisted, server-calculated pricing, idempotency guard)
+  const placeOrder = async ({
+    tableNumber,
+    specialInstructions,
+    idempotencyKey
+  }: {
+    paymentPreference?: 'online' | 'restaurant';
+    orderType?: 'dine-in' | 'pickup' | 'delivery';
+    tableNumber?: string;
+    specialInstructions?: string;
+    idempotencyKey?: string;
+  } = {}): Promise<PlaceOrderResult> => {
+    if (pendingSubmitRef.current) {
+      return { ok: false, error: 'Order submission is already in progress.' };
+    }
+    const validItems = cart.filter((ci) => ci.quantity > 0);
+    if (validItems.length === 0) {
+      return { ok: false, error: 'Please add at least one dish before placing an order.' };
+    }
+
+    const targetTable = (tableNumber || currentTable).trim();
+    pendingSubmitRef.current = true;
+    try {
+      const data = await apiRequest<{ order: Order; deduplicated?: boolean }>('/api/orders', {
+        method: 'POST',
+        body: JSON.stringify({
+          tableNumber: targetTable,
+          items: validItems.map((ci) => ({
+            menuItemId: ci.menuItem.id,
+            quantity: ci.quantity,
+            notes: ci.notes
+          })),
+          specialInstructions: specialInstructions?.trim() || undefined,
+          idempotencyKey
+        })
+      });
+
+      const savedOrder = data.order;
+      setOrders((prev) => {
+        const filtered = prev.filter((o) => o.id !== savedOrder.id);
+        return [savedOrder, ...filtered];
+      });
+      setActiveOrderId(savedOrder.id);
+      setTables((prev) =>
+        prev.map((t) => (t.id === targetTable ? { ...t, currentOrderId: savedOrder.id } : t))
+      );
+      clearCart();
+      notifyOrderSync();
+      showToast(`Order #${savedOrder.id} sent to kitchen for Table ${targetTable}!`);
+      return { ok: true, orderId: savedOrder.id };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to place order. Please try again.';
+      showToast(msg);
+      return { ok: false, error: msg };
+    } finally {
+      pendingSubmitRef.current = false;
+    }
+  };
+
+  const updateExistingOrder = async (
+    orderId: string,
+    updatedItems: { menuItemId: string; name: string; price: number; quantity: number; isVeg: boolean }[],
+    newInstructions?: string
+  ) => {
+    const target = orders.find((o) => o.id === orderId);
+    if (!target) return;
+    try {
+      const res = await apiRequest<{ order: Order }>(`/api/orders/${orderId}/grace`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          token: target.publicToken,
+          items: updatedItems,
+          specialInstructions: newInstructions
+        })
+      });
+      setOrders((prev) => prev.map((o) => (o.id === orderId ? res.order : o)));
+      notifyOrderSync();
+      showToast(`Order #${orderId} updated.`);
+    } catch (err) {
+      if (err instanceof ApiError) showToast(err.message);
+    }
+  };
+
+  const cancelOrder = async (orderId: string) => {
+    const target = orders.find((o) => o.id === orderId);
+    if (!target) return;
+    try {
+      const res = await apiRequest<{ order: Order }>(`/api/orders/${orderId}/grace`, {
+        method: 'PATCH',
+        body: JSON.stringify({ token: target.publicToken, cancel: true })
+      });
+      setOrders((prev) => prev.map((o) => (o.id === orderId ? res.order : o)));
+      notifyOrderSync();
+      showToast(`Order #${orderId} cancelled.`);
+    } catch (err) {
+      if (err instanceof ApiError) showToast(err.message);
+    }
+  };
+
+  const updateOrderStatus = async (orderId: string, status: OrderStatus) => {
+    try {
+      const res = await apiRequest<{ order: Order }>(`/api/orders/${orderId}/status`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status })
+      });
+      setOrders((prev) => prev.map((o) => (o.id === orderId ? res.order : o)));
+      notifyOrderSync();
+      showToast(`Order #${orderId} is now ${status.toUpperCase()}`);
+    } catch (err) {
+      if (err instanceof ApiError) showToast(err.message);
+    }
+  };
+
+  const updatePaymentStatus = async (
+    orderId: string,
+    status: PaymentStatus,
+    method?: PaymentMethod,
+    txnRef?: string
+  ) => {
+    try {
+      const res = await apiRequest<{ order: Order }>(`/api/orders/${orderId}/payment`, {
+        method: 'PATCH',
+        body: JSON.stringify({ paymentStatus: status, paymentMethod: method, transactionRef: txnRef })
+      });
+      setOrders((prev) => prev.map((o) => (o.id === orderId ? res.order : o)));
+      notifyOrderSync();
+      showToast(`Payment for #${orderId}: ${status.toUpperCase()}`);
+    } catch (err) {
+      if (err instanceof ApiError) showToast(err.message);
+    }
+  };
+
+  const expireOrderTimer = (orderId: string) => {
+    setOrders((prev) =>
+      prev.map((o) =>
+        o.id === orderId ? { ...o, editExpiresAt: Date.now() - 1000, editingLocked: true } : o
+      )
+    );
+  };
+
+  const resetOrderTimer = (orderId: string) => {
+    setOrders((prev) =>
+      prev.map((o) =>
+        o.id === orderId ? { ...o, editExpiresAt: Date.now() + 120 * 1000, editingLocked: false } : o
+      )
+    );
+  };
+
+  const getOrderRemainingSeconds = (order: Order): number => {
+    if (order.editingLocked) return 0;
+    const diff = Math.floor((order.editExpiresAt - Date.now()) / 1000);
+    return diff > 0 ? diff : 0;
+  };
+
+  const updateWebsiteConfig = async (updates: Partial<WebsiteConfig>) => {
+    try {
+      const res = await apiRequest<{ websiteConfig: WebsiteConfig }>('/api/settings', {
+        method: 'PUT',
+        body: JSON.stringify(updates)
+      });
+      setWebsiteConfig(res.websiteConfig);
+      showToast('Restaurant settings saved.');
+    } catch (err) {
+      if (err instanceof ApiError) showToast(err.message);
+    }
+  };
+
+  const publishWebsite = async () => {
+    const formatted = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    await updateWebsiteConfig({
+      isPublished: true,
+      lastPublishedAt: `Today at ${formatted}`
+    });
+  };
+
+  const simulateIncomingOrder = async () => {
+    const available = menuItems.filter((m) => m.isAvailable);
+    if (available.length === 0) return;
+    const sample = [available[0], available[Math.min(5, available.length - 1)]];
+    const randTable = String(Math.floor(Math.random() * 11) + 1).padStart(2, '0');
+    try {
+      const res = await apiRequest<{ order: Order }>('/api/orders', {
+        method: 'POST',
+        body: JSON.stringify({
+          tableNumber: randTable,
+          items: sample.map((s) => ({ menuItemId: s.id, quantity: 1 })),
+          specialInstructions: 'Kitchen test order'
+        })
+      });
+      setOrders((prev) => [res.order, ...prev]);
+      notifyOrderSync();
+      showToast(`Order #${res.order.id} saved for Table ${randTable}`);
+    } catch (err) {
+      if (err instanceof ApiError) showToast(err.message);
+    }
+  };
+
+  const loadFoodReviews = useCallback(async () => {
+    try {
+      const res = await apiRequest<{ reviews: FoodReviewRecord[] }>('/api/ratings');
+      setFoodReviews(res.reviews || []);
+    } catch (err) {
+      if (err instanceof ApiError) showToast(err.message);
+    }
+  }, [showToast]);
+
+  const deleteFoodReview = async (ratingId: string) => {
+    try {
+      const res = await apiRequest<{
+        deletedId: string;
+        summary: { foodItemId: string; averageRating: number; ratingCount: number };
+      }>(`/api/ratings/${ratingId}`, {
+        method: 'DELETE'
+      });
+      setFoodReviews((prev) => prev.filter((r) => r.id !== ratingId));
+      setMenuItems((prev) =>
+        prev.map((m) =>
+          m.id === res.summary.foodItemId
+            ? {
+              ...m,
+              averageRating: res.summary.averageRating,
+              ratingCount: res.summary.ratingCount
+            }
+            : m
+        )
+      );
+      showToast('Customer review removed and dish rating recalculated.');
+    } catch (err) {
+      if (err instanceof ApiError) showToast(err.message);
+    }
+  };
+
+  const submitFoodRating = async (foodItemId: string, rating: number, review = '') => {
+    try {
+      const res = await apiRequest<{
+        updatedExisting?: boolean;
+        rating: { foodItemId: string; rating: number; review?: string };
+        summary: { foodItemId: string; averageRating: number; ratingCount: number };
+      }>('/api/ratings', {
+        method: 'POST',
+        body: JSON.stringify({
+          foodItemId,
+          rating,
+          review,
+          sessionId: guestSessionId,
+          tableNumber: currentTable
+        })
+      });
+
+      setMenuItems((prev) =>
+        prev.map((m) =>
+          m.id === foodItemId
+            ? {
+              ...m,
+              averageRating: res.summary.averageRating,
+              ratingCount: res.summary.ratingCount
+            }
+            : m
+        )
+      );
+
+      setMyRatings((prev) => ({
+        ...prev,
+        [foodItemId]: {
+          rating: res.rating.rating,
+          review: res.rating.review || ''
+        }
+      }));
+
+      return {
+        ok: true,
+        averageRating: res.summary.averageRating,
+        ratingCount: res.summary.ratingCount,
+        updatedExisting: Boolean(res.updatedExisting)
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof ApiError ? err.message : 'Unable to save rating right now.'
+      };
+    }
+  };
+
+  const resetDemoData = () => {
+    localStorage.removeItem(DRAFT_STORAGE_KEY);
+    setCart([]);
+    setActiveOrderId(null);
+    setGuestProfile(DEFAULT_GUEST_PROFILE);
+    showToast('Local selection draft cleared (MongoDB orders preserved).');
+  };
+
+  return (
+    <DemoContext.Provider
+      value={{
+        activeWorkspace,
+        setActiveWorkspace,
+        ownerTab,
+        setOwnerTab,
+        intendedPath,
+        lastDeniedPath,
+        getPermittedRouteForRole,
+        authUser,
+        authLoading,
+        loginStaff,
+        logoutStaff,
+        refreshAuth,
+        staffUsers,
+        loadStaffUsers,
+        createStaffUser,
+        toggleStaffUserStatus,
+        updateStaffUserRole,
+        currentTable,
+        setCurrentTable,
+        requestedMenuCategory,
+        setRequestedMenuCategory,
+        requestedCollection,
+        setRequestedCollection,
+        requestedSearchQuery,
+        setRequestedSearchQuery,
+        requestedDietary,
+        setRequestedDietary,
+        openMenuWithCategory,
+        openMenuWithCollection,
+        openMenuWithSearch,
+        openMenuWithDietary,
+        categories,
+        addCategory,
+        deleteCategory,
+        menuItems,
+        tables,
+        addMenuItem,
+        updateMenuItem,
+        deleteMenuItem,
+        toggleItemAvailability,
+        toggleItemBestseller,
+        updateMenuItemPrice,
+        seedMenuCatalog,
+        toggleTableActive,
+        cart,
+        addToCart,
+        removeFromCart,
+        updateCartQuantity,
+        clearCart,
+        cartTotal,
+        cartTax,
+        cartGrandTotal,
+        guestProfile,
+        updateGuestProfile,
+        signOutGuest,
+        orders,
+        activeOrderId,
+        setActiveOrderId,
+        refreshOrders,
+        placeOrder,
+        updateExistingOrder,
+        cancelOrder,
+        updateOrderStatus,
+        updatePaymentStatus,
+        expireOrderTimer,
+        resetOrderTimer,
+        getOrderRemainingSeconds,
+        websiteConfig,
+        updateWebsiteConfig,
+        publishWebsite,
+        simulateIncomingOrder,
+        myRatings,
+        foodReviews,
+        loadFoodReviews,
+        deleteFoodReview,
+        submitFoodRating,
+        resetDemoData,
+        toastMessage,
+        showToast
+      }}
+    >
+      {children}
+    </DemoContext.Provider>
+  );
+};
+
+export const useDemo = () => {
+  const context = useContext(DemoContext);
+  if (!context) {
+    throw new Error('useDemo must be used within a DemoProvider');
+  }
+  return context;
+};

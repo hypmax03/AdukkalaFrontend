@@ -1,0 +1,458 @@
+@import "tailwindcss";
+
+@theme {
+  --color-ivory: #F7F4EE;
+  --color-cream: #EDE7DC;
+  --color-cream-deep: #E4DDD0;
+  --color-coconut: #493528;
+  --color-coconut-dark: #36261C;
+  --color-charcoal: #20201E;
+  --color-muted: #77736D;
+  --color-olive: #596B45;
+  --color-olive-hover: #4A5939;
+  --color-gold: #B69A63;
+  --color-gold-light: #D8C49A;
+  --color-obsidian: #20201E;
+  --color-border-warm: #E2DBD0;
+
+  --font-malayalam: "Noto Sans Malayalam", "Plus Jakarta Sans", sans-serif;
+  --font-display: "Cormorant Garamond", "Playfair Display", Georgia, serif;
+  --font-serif: "Playfair Display", "Cormorant Garamond", Georgia, serif;
+  --font-sans: "Plus Jakarta Sans", "Noto Sans Malayalam", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+@layer base {
+  html {
+    color-scheme: light;
+    scroll-behavior: smooth;
+    font-size: 16px;
+  }
+
+  body {
+    background-color: var(--color-ivory);
+    color: var(--color-charcoal);
+    font-family: var(--font-sans);
+    font-size: 1rem;
+    line-height: 1.65;
+    overflow-x: clip;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-olive);
+    outline-offset: 2px;
+  }
+}
+
+.font-malayalam {
+  font-family: var(--font-malayalam);
+}
+
+/* ==========================================================================
+   ADUKKALA Editorial Layout & Typography System
+   ========================================================================== */
+
+.editorial-container {
+  width: 100%;
+  max-width: 1480px;
+  margin-inline: auto;
+  padding-inline: 16px;
+}
+
+@media (min-width: 640px) {
+  .editorial-container {
+    padding-inline: 24px;
+  }
+}
+
+@media (min-width: 768px) {
+  .editorial-container {
+    padding-inline: 32px;
+  }
+}
+
+@media (min-width: 1024px) {
+  .editorial-container {
+    padding-inline: 6%;
+  }
+}
+
+.editorial-section {
+  padding-block: 38px;
+}
+
+@media (min-width: 768px) {
+  .editorial-section {
+    padding-block: 60px;
+  }
+}
+
+@media (min-width: 1024px) {
+  .editorial-section {
+    padding-block: 84px;
+  }
+}
+
+.editorial-card {
+  padding: 16px;
+  border-radius: 14px;
+  border: 1px solid var(--color-border-warm);
+}
+
+@media (min-width: 640px) {
+  .editorial-card {
+    padding: 22px;
+    border-radius: 16px;
+  }
+}
+
+@media (min-width: 1024px) {
+  .editorial-card {
+    padding: 28px;
+  }
+}
+
+.type-hero {
+  font-family: var(--font-display);
+  font-size: clamp(1.875rem, 4.6vw, 4.375rem); /* 30px mobile -> 70px desktop */
+  line-height: 1.08;
+  letter-spacing: -0.02em;
+  font-weight: 600;
+}
+
+.type-section {
+  font-family: var(--font-display);
+  font-size: clamp(1.375rem, 2.7vw, 2.5rem); /* 22px mobile -> 40px desktop */
+  line-height: 1.15;
+  letter-spacing: -0.015em;
+  font-weight: 600;
+}
+
+.type-card {
+  font-family: var(--font-display);
+  font-size: clamp(1.0625rem, 1.5vw, 1.375rem); /* 17px mobile -> 22px desktop */
+  line-height: 1.25;
+  font-weight: 600;
+}
+
+.type-body {
+  font-size: clamp(0.875rem, 0.98vw, 1.03125rem); /* 14px mobile -> 16.5px desktop */
+  line-height: 1.62;
+}
+
+.type-food-desc {
+  font-size: clamp(0.8125rem, 0.9vw, 0.9375rem); /* 13px mobile -> 15px desktop */
+  line-height: 1.55;
+}
+
+.type-price {
+  font-size: clamp(1rem, 1.2vw, 1.25rem); /* 16px mobile -> 20px desktop */
+  font-weight: 600;
+  line-height: 1.2;
+}
+
+.type-eyebrow {
+  font-size: 0.6875rem; /* 11px mobile */
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  font-weight: 600;
+}
+
+@media (min-width: 640px) {
+  .type-eyebrow {
+    font-size: 0.75rem; /* 12px */
+    letter-spacing: 0.16em;
+  }
+}
+
+.btn-editorial-primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  padding: 11px 18px;
+  border-radius: 10px;
+  background-color: var(--color-olive);
+  color: var(--color-ivory);
+  font-size: 0.875rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  transition: background-color 0.2s ease, transform 0.2s ease;
+}
+
+@media (min-width: 640px) {
+  .btn-editorial-primary {
+    gap: 0.625rem;
+    padding: 13px 26px;
+    font-size: 0.9375rem;
+  }
+}
+
+.btn-editorial-primary:hover {
+  background-color: var(--color-olive-hover);
+}
+
+.btn-editorial-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  padding: 11px 18px;
+  border-radius: 10px;
+  border: 1px solid rgba(73, 53, 40, 0.28);
+  background-color: transparent;
+  color: var(--color-charcoal);
+  font-size: 0.875rem;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  transition: border-color 0.2s ease, background-color 0.2s ease;
+}
+
+@media (min-width: 640px) {
+  .btn-editorial-secondary {
+    gap: 0.625rem;
+    padding: 13px 26px;
+    font-size: 0.9375rem;
+  }
+}
+
+.btn-editorial-secondary:hover {
+  border-color: var(--color-olive);
+  background-color: rgba(89, 107, 69, 0.08);
+}
+
+.btn-editorial-dark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  padding: 11px 18px;
+  border-radius: 10px;
+  background-color: var(--color-coconut);
+  color: var(--color-ivory);
+  font-size: 0.875rem;
+  font-weight: 600;
+  transition: background-color 0.2s ease;
+}
+
+@media (min-width: 640px) {
+  .btn-editorial-dark {
+    gap: 0.625rem;
+    padding: 13px 24px;
+    font-size: 0.9375rem;
+  }
+}
+
+.btn-editorial-dark:hover {
+  background-color: var(--color-coconut-dark);
+}
+
+/* Scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #D0C8BA;
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #A99F90;
+}
+
+.scrollbar-none {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.scrollbar-none::-webkit-scrollbar {
+  display: none;
+}
+
+/* Native top-layer modal dialogs */
+dialog.editorial-dialog {
+  margin: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  max-width: min(94dvw, 54rem);
+  max-height: 92dvh;
+  color: var(--color-charcoal);
+}
+
+dialog.editorial-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog.editorial-dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background: rgba(32, 32, 30, 0.68);
+  backdrop-filter: blur(6px);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  dialog.editorial-dialog[open] {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+    transition:
+      opacity 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+      transform 0.28s cubic-bezier(0.22, 1, 0.36, 1),
+      display 0.24s,
+      overlay 0.24s;
+    transition-behavior: allow-discrete;
+  }
+
+  @starting-style {
+    dialog.editorial-dialog[open] {
+      opacity: 0;
+      transform: translateY(12px) scale(0.985);
+    }
+  }
+
+  dialog.editorial-dialog[open]::backdrop {
+    opacity: 1;
+    transition: opacity 0.24s ease-out, display 0.24s, overlay 0.24s;
+    transition-behavior: allow-discrete;
+  }
+
+  @starting-style {
+    dialog.editorial-dialog[open]::backdrop {
+      opacity: 0;
+    }
+  }
+}
+
+/* Compositor-only animations (opacity-only so fixed descendants stay anchored to viewport) */
+@keyframes workspaceFade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.animate-workspace {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .animate-workspace {
+    animation: workspaceFade 0.25s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .reveal-block {
+    opacity: 0;
+    transform: translateY(18px);
+    transition:
+      opacity 0.65s cubic-bezier(0.22, 1, 0.36, 1),
+      transform 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .reveal-block.is-visible {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes pulse-subtle {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.88; transform: scale(0.985); }
+}
+
+.animate-pulse-subtle {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .animate-pulse-subtle {
+    animation: pulse-subtle 2.2s infinite ease-in-out;
+  }
+}
+
+/* Responsive data table */
+.responsive-table-wrapper {
+  overflow: auto;
+  max-inline-size: 100%;
+  container-type: inline-size;
+}
+
+.responsive-table-wrapper table {
+  border-collapse: separate;
+  border-spacing: 0;
+  inline-size: 100%;
+}
+
+.responsive-table-wrapper thead th {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 2;
+}
+
+@container (width < 720px) {
+  .responsive-table-wrapper.stack-on-narrow table,
+  .responsive-table-wrapper.stack-on-narrow thead,
+  .responsive-table-wrapper.stack-on-narrow tbody,
+  .responsive-table-wrapper.stack-on-narrow tr,
+  .responsive-table-wrapper.stack-on-narrow th,
+  .responsive-table-wrapper.stack-on-narrow td {
+    display: block;
+  }
+
+  .responsive-table-wrapper.stack-on-narrow thead {
+    display: none;
+  }
+
+  .responsive-table-wrapper.stack-on-narrow tbody tr {
+    margin-block-end: 1rem;
+    border: 1px solid var(--color-border-warm);
+    border-radius: 14px;
+    background: #FFFFFF;
+    padding: 1rem 1.25rem;
+  }
+
+  .responsive-table-wrapper.stack-on-narrow tbody td,
+  .responsive-table-wrapper.stack-on-narrow tbody th {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 0.6rem 0;
+    border-bottom: 1px solid #F2ECE1;
+    text-align: right;
+    max-width: none;
+  }
+
+  .responsive-table-wrapper.stack-on-narrow tbody td:last-child {
+    border-bottom: 0;
+    padding-top: 0.85rem;
+  }
+
+  .responsive-table-wrapper.stack-on-narrow tbody td[data-label]::before,
+  .responsive-table-wrapper.stack-on-narrow tbody th[data-label]::before {
+    content: attr(data-label);
+    font-size: 0.8125rem;
+    font-weight: 600;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--color-muted);
+    text-align: left;
+    flex-shrink: 0;
+  }
+}
+
+.visually-hidden {
+  position: absolute;
+  clip-path: inset(50%);
+  overflow: hidden;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  white-space: nowrap;
+}

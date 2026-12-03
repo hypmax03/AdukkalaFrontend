@@ -1,0 +1,633 @@
+import React, { useState } from 'react';
+import { useDemo } from '../../context/DemoContext';
+import type { Order, OrderStatus } from '../../types';
+import { ModalDialog } from '../common/ModalDialog';
+import {
+  Bell,
+  Clock,
+  CheckCircle,
+  ChefHat,
+  Sparkles,
+  Check,
+  Eye,
+  History,
+  XCircle
+} from 'lucide-react';
+
+export const WaiterDashboard: React.FC = () => {
+  const {
+    orders,
+    tables,
+    updateOrderStatus,
+    updatePaymentStatus,
+    getOrderRemainingSeconds,
+    simulateIncomingOrder,
+    websiteConfig
+  } = useDemo();
+
+  const [statusFilter, setStatusFilter] = useState<'all' | OrderStatus>('all');
+  const [tableFilter, setTableFilter] = useState<string>('all');
+  const [paymentFilter, setPaymentFilter] = useState<'all' | 'paid' | 'unpaid'>('all');
+  const [groupByTable, setGroupByTable] = useState<boolean>(false);
+  const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
+
+  const filteredOrders = orders.filter((order) => {
+    if (statusFilter !== 'all' && order.status !== statusFilter) return false;
+    if (tableFilter !== 'all' && order.tableNumber !== tableFilter) return false;
+    if (paymentFilter === 'paid' && order.paymentStatus !== 'paid') return false;
+    if (paymentFilter === 'unpaid' && order.paymentStatus === 'paid') return false;
+    return true;
+  });
+
+  const pendingOrders = orders.filter((o) => o.status === 'pending');
+  const preparingOrders = orders.filter((o) => o.status === 'accepted' || o.status === 'preparing');
+  const readyOrders = orders.filter((o) => o.status === 'ready');
+
+  const ordersByTable = Array.from(
+    filteredOrders.reduce((map, ord) => {
+      const arr = map.get(ord.tableNumber) || [];
+      arr.push(ord);
+      map.set(ord.tableNumber, arr);
+      return map;
+    }, new Map<string, Order[]>())
+  ).sort(([a], [b]) => a.localeCompare(b));
+
+  const getStatusBadge = (status: OrderStatus) => {
+    switch (status) {
+      case 'pending':
+        return { label: 'Pending', bg: 'bg-blue-50 text-blue-900 border-blue-200' };
+      case 'accepted':
+        return { label: 'Accepted', bg: 'bg-indigo-50 text-indigo-900 border-indigo-200' };
+      case 'preparing':
+        return { label: 'Preparing', bg: 'bg-amber-50 text-amber-900 border-amber-200' };
+      case 'ready':
+        return { label: 'Ready', bg: 'bg-[#596B45]/15 text-[#596B45] border-[#596B45]/30' };
+      case 'served':
+        return { label: 'Served', bg: 'bg-[#EDE7DC] text-[#77736D] border-[#E2DBD0]' };
+      case 'rejected':
+        return { label: 'Rejected', bg: 'bg-rose-50 text-rose-800 border-rose-200' };
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-[#F7F4EE] text-[#20201E] py-12 sm:py-16">
+      <div className="editorial-container space-y-8">
+        {/* Service Station Header — Editorial Minimal Style */}
+        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6 border-b border-[#E2DBD0] pb-7">
+          <div className="space-y-2">
+            <div className="flex items-center gap-2.5">
+              <span className="w-2.5 h-2.5 rounded-full bg-[#596B45]" />
+              <span className="type-eyebrow text-[#596B45]">Live Floor &amp; Kitchen Terminal</span>
+            </div>
+            <h1 className="type-section text-[#20201E]">Service Station</h1>
+            <p className="text-[16px] text-[#77736D]">
+              {websiteConfig.restaurantName} · Head Waiter Station #1
+            </p>
+          </div>
+
+          <div className="flex items-center gap-3 overflow-x-auto pb-1">
+            {[
+              { key: 'pending' as const, label: 'Pending', count: pendingOrders.length, tone: 'text-[#20201E]' },
+              { key: 'preparing' as const, label: 'Preparing', count: preparingOrders.length, tone: 'text-[#493528]' },
+              { key: 'ready' as const, label: 'Ready', count: readyOrders.length, tone: 'text-[#596B45]' }
+            ].map((stat) => {
+              const active = statusFilter === stat.key;
+              return (
+                <button
+                  key={stat.key}
+                  type="button"
+                  onClick={() => setStatusFilter(stat.key)}
+                  className={`p-3.5 sm:p-4 rounded-xl border text-center min-w-[100px] transition-colors ${
+                    active
+                      ? 'bg-[#20201E] border-[#20201E] text-[#F7F4EE]'
+                      : 'bg-white border-[#E2DBD0] text-[#20201E] hover:border-[#B69A63]'
+                  }`}
+                >
+                  <div className={`text-[11px] uppercase tracking-[0.14em] font-semibold ${active ? 'text-[#B69A63]' : 'text-[#77736D]'}`}>
+                    {stat.label}
+                  </div>
+                  <div className={`text-2xl font-mono font-semibold mt-1 ${active ? 'text-[#F7F4EE]' : stat.tone}`}>
+                    {stat.count}
+                  </div>
+                </button>
+              );
+            })}
+
+            <button
+              type="button"
+              onClick={simulateIncomingOrder}
+              className="p-3.5 sm:p-4 rounded-xl bg-[#596B45] hover:bg-[#493528] text-[#F7F4EE] font-semibold text-[14px] transition-colors flex flex-col items-center justify-center min-w-[115px] shrink-0"
+            >
+              <Sparkles className="w-5 h-5 text-[#B69A63] mb-1" />
+              <span>+ Test Order</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Filters Bar */}
+        <div className="p-5 sm:p-6 bg-white rounded-2xl border border-[#E2DBD0] flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-4">
+          <div className="flex items-center gap-2 overflow-x-auto pb-1 lg:pb-0 scrollbar-none">
+            {(['all', 'pending', 'accepted', 'preparing', 'ready', 'served', 'rejected'] as const).map(
+              (st) => (
+                <button
+                  key={st}
+                  type="button"
+                  onClick={() => setStatusFilter(st)}
+                  className={`px-4 py-2.5 rounded-xl text-[15px] font-medium whitespace-nowrap transition-colors ${
+                    statusFilter === st
+                      ? 'bg-[#171715] text-[#F7F4EE]'
+                      : 'bg-[#F7F4EE] text-[#77736D] hover:text-[#20201E]'
+                  }`}
+                >
+                  {st === 'all' ? 'All Tickets' : st.charAt(0).toUpperCase() + st.slice(1)}
+                </button>
+              )
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3 justify-end">
+            <button
+              type="button"
+              onClick={() => setGroupByTable((prev) => !prev)}
+              className={`px-4 py-2.5 rounded-xl text-[14px] font-semibold border transition-colors ${
+                groupByTable
+                  ? 'bg-[#596B45] text-[#F7F4EE] border-[#596B45]'
+                  : 'bg-[#F7F4EE] text-[#20201E] border-[#E2DBD0]'
+              }`}
+            >
+              {groupByTable ? 'Grouped by Table' : 'Group by Table'}
+            </button>
+
+            <select
+              aria-label="Filter by table"
+              value={tableFilter}
+              onChange={(e) => setTableFilter(e.target.value)}
+              className="bg-[#F7F4EE] border border-[#E2DBD0] rounded-xl px-4 py-2.5 text-[15px] font-medium text-[#20201E]"
+            >
+              <option value="all">All Tables</option>
+              {tables.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.label}
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="Filter by payment status"
+              value={paymentFilter}
+              onChange={(e) => setPaymentFilter(e.target.value as 'all' | 'paid' | 'unpaid')}
+              className="bg-[#F7F4EE] border border-[#E2DBD0] rounded-xl px-4 py-2.5 text-[15px] font-medium text-[#20201E]"
+            >
+              <option value="all">All Bills</option>
+              <option value="paid">Paid Only</option>
+              <option value="unpaid">Unpaid Only</option>
+            </select>
+          </div>
+        </div>
+
+        {/* Pending Alert */}
+        {pendingOrders.length > 0 && statusFilter !== 'pending' && (
+          <div className="p-5 rounded-2xl bg-[#EDE7DC] border border-[#B69A63]/50 text-[#20201E] flex flex-wrap items-center justify-between gap-4 text-[15px]">
+            <div className="flex items-center gap-3">
+              <Bell className="w-5 h-5 text-[#596B45]" />
+              <span>
+                <strong>{pendingOrders.length} Pending Table Order(s)</strong> awaiting kitchen confirmation.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setStatusFilter('pending')}
+              className="btn-editorial-dark"
+            >
+              Review Pending
+            </button>
+          </div>
+        )}
+
+        {/* Separated by Table View */}
+        {groupByTable && ordersByTable.length > 0 && (
+          <div className="space-y-6">
+            {ordersByTable.map(([tblNum, tblOrders]) => {
+              const tableBill = tblOrders
+                .filter((o) => o.status !== 'rejected')
+                .reduce((sum, o) => sum + o.total, 0);
+              return (
+                <section
+                  key={tblNum}
+                  className="bg-white rounded-2xl border border-[#E2DBD0] p-6 sm:p-7 space-y-5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-[#E2DBD0]">
+                    <div>
+                      <h2 className="type-card text-[#20201E]">Table {tblNum}</h2>
+                      <p className="text-[14px] text-[#77736D]">
+                        {tblOrders.length} order(s) during visit
+                      </p>
+                    </div>
+                    <div className="text-right">
+                      <div className="text-[12px] uppercase tracking-[0.14em] text-[#77736D]">
+                        Table Bill
+                      </div>
+                      <div className="font-mono text-2xl font-semibold text-[#493528]">
+                        ₹{tableBill.toFixed(2)}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {tblOrders.map((ord) => (
+                      <div
+                        key={ord.id}
+                        className="p-4 rounded-xl bg-[#F7F4EE] border border-[#E2DBD0] flex flex-col justify-between gap-3"
+                      >
+                        <div className="space-y-2">
+                          <div className="flex items-center justify-between">
+                            <span className="font-mono font-semibold text-[#20201E]">#{ord.id}</span>
+                            <span
+                              className={`text-[12px] font-semibold px-2.5 py-0.5 rounded-full border ${
+                                getStatusBadge(ord.status).bg
+                              }`}
+                            >
+                              {getStatusBadge(ord.status).label}
+                            </span>
+                          </div>
+                          <div className="text-[14px] text-[#20201E] space-y-1">
+                            {ord.items.map((it, idx) => (
+                              <div key={idx} className="flex justify-between">
+                                <span>
+                                  {it.quantity}× {it.name}
+                                </span>
+                                <span className="font-mono">₹{it.price * it.quantity}</span>
+                              </div>
+                            ))}
+                          </div>
+                          {ord.specialInstructions && (
+                            <div className="text-[13px] text-[#493528] bg-[#EDE7DC] px-3 py-1.5 rounded-lg">
+                              <strong>Note:</strong> {ord.specialInstructions}
+                            </div>
+                          )}
+                        </div>
+                        <div className="flex flex-wrap gap-2 pt-2 border-t border-[#E2DBD0]">
+                          {ord.status === 'pending' && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => updateOrderStatus(ord.id, 'accepted')}
+                                className="flex-1 py-2 px-3 rounded-lg bg-[#596B45] text-[#F7F4EE] text-[13px] font-semibold"
+                              >
+                                Accept
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => updateOrderStatus(ord.id, 'rejected')}
+                                className="py-2 px-3 rounded-lg bg-rose-100 text-rose-800 text-[13px] font-semibold"
+                              >
+                                Reject
+                              </button>
+                            </>
+                          )}
+                          {ord.status === 'accepted' && (
+                            <button
+                              type="button"
+                              onClick={() => updateOrderStatus(ord.id, 'preparing')}
+                              className="flex-1 py-2 px-3 rounded-lg bg-[#171715] text-[#F7F4EE] text-[13px] font-semibold"
+                            >
+                              Start Preparing
+                            </button>
+                          )}
+                          {ord.status === 'preparing' && (
+                            <button
+                              type="button"
+                              onClick={() => updateOrderStatus(ord.id, 'ready')}
+                              className="flex-1 py-2 px-3 rounded-lg bg-[#B69A63] text-[#171715] text-[13px] font-semibold"
+                            >
+                              Mark Ready
+                            </button>
+                          )}
+                          {ord.status === 'ready' && (
+                            <button
+                              type="button"
+                              onClick={() => updateOrderStatus(ord.id, 'served')}
+                              className="flex-1 py-2 px-3 rounded-lg bg-[#596B45] text-[#F7F4EE] text-[13px] font-semibold"
+                            >
+                              Mark Served
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Tickets Grid */}
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-7">
+          {filteredOrders.length === 0 ? (
+            <div className="col-span-full py-20 text-center bg-white rounded-2xl border border-[#E2DBD0] p-8 space-y-3">
+              <ChefHat className="w-12 h-12 text-[#B69A63] mx-auto" />
+              <h2 className="type-section text-[#20201E]">No matching tickets</h2>
+              <p className="type-body text-[#77736D]">No orders match the selected filters.</p>
+              <button
+                type="button"
+                onClick={() => {
+                  setStatusFilter('all');
+                  setTableFilter('all');
+                  setPaymentFilter('all');
+                }}
+                className="btn-editorial-dark mt-2"
+              >
+                Clear Filters
+              </button>
+            </div>
+          ) : (
+            filteredOrders.map((order) => {
+              const statusBadge = getStatusBadge(order.status);
+              const remainingSec = getOrderRemainingSeconds(order);
+              const hasGraceTime = remainingSec > 0 && !order.editingLocked;
+
+              return (
+                <article
+                  key={order.id}
+                  className="editorial-card bg-white flex flex-col justify-between transition-colors hover:border-[#B69A63]"
+                >
+                  <div>
+                    <div className="flex items-center justify-between pb-4 border-b border-[#E2DBD0] mb-4">
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <span className="text-[22px] font-mono font-semibold text-[#20201E]">
+                          {order.orderType === 'delivery'
+                            ? 'Delivery'
+                            : order.orderType === 'pickup'
+                            ? 'Pickup'
+                            : `Table ${order.tableNumber}`}
+                        </span>
+                        <span className="text-[14px] font-mono text-[#77736D]">#{order.id}</span>
+                      </div>
+                      <span
+                        className={`text-[13px] font-semibold px-3 py-1 rounded-full border ${statusBadge.bg}`}
+                      >
+                        {statusBadge.label}
+                      </span>
+                    </div>
+
+                    {hasGraceTime && (
+                      <div className="p-3.5 rounded-xl bg-[#EDE7DC] border border-[#B69A63]/40 text-[14px] text-[#20201E] flex items-center justify-between mb-4 font-medium">
+                        <span className="flex items-center gap-2">
+                          <Clock className="w-4 h-4 text-[#B69A63]" />
+                          <span>Guest Grace Window</span>
+                        </span>
+                        <span className="font-mono font-semibold text-[16px]">
+                          {Math.floor(remainingSec / 60)}:{String(remainingSec % 60).padStart(2, '0')}
+                        </span>
+                      </div>
+                    )}
+
+                    <div className="space-y-2.5 mb-4">
+                      {order.items.map((item, idx) => (
+                        <div key={idx} className="flex items-center justify-between text-[15px]">
+                          <div className="flex items-center gap-2.5 truncate pr-2">
+                            <span
+                              className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                                item.isVeg ? 'bg-[#596B45]' : 'bg-rose-700'
+                              }`}
+                            />
+                            <span className="font-semibold text-[#20201E]">{item.quantity}×</span>
+                            <span className="text-[#77736D] truncate">{item.name}</span>
+                          </div>
+                          <span className="font-mono text-[#20201E] shrink-0">
+                            ₹{item.price * item.quantity}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+
+                    {order.specialInstructions && (
+                      <div className="p-3.5 rounded-xl bg-[#F7F4EE] border border-[#E2DBD0] text-[14px] text-[#20201E] mb-4">
+                        <strong className="font-semibold text-[#596B45]">Note:</strong>{' '}
+                        {order.specialInstructions}
+                      </div>
+                    )}
+
+                    <div className="flex items-center justify-between text-[14px] text-[#77736D] mb-5">
+                      <span>{order.customerName || `Table ${order.tableNumber} Guest`}</span>
+                      <span className="font-mono">
+                        {new Date(order.createdAt).toLocaleTimeString([], {
+                          hour: '2-digit',
+                          minute: '2-digit'
+                        })}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="pt-4 border-t border-[#E2DBD0]">
+                    <div className="flex items-center justify-between mb-4">
+                      <div>
+                        <span className="text-[14px] text-[#77736D]">Total </span>
+                        <span className="font-mono type-price text-[#20201E]">
+                          ₹{order.total.toFixed(2)}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`text-[13px] font-semibold px-3 py-1 rounded-full uppercase ${
+                            order.paymentStatus === 'paid'
+                              ? 'bg-[#596B45]/15 text-[#596B45]'
+                              : 'bg-rose-100 text-rose-800'
+                          }`}
+                        >
+                          ● {order.paymentStatus}
+                        </span>
+                        {order.paymentStatus !== 'paid' && (
+                          <button
+                            type="button"
+                            onClick={() => updatePaymentStatus(order.id, 'paid', 'counter')}
+                            className="text-[13px] bg-[#F7F4EE] hover:bg-[#EDE7DC] text-[#20201E] px-3 py-1 rounded-lg border border-[#E2DBD0] font-medium"
+                          >
+                            Settle
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2.5">
+                      {order.status === 'pending' && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => updateOrderStatus(order.id, 'accepted')}
+                            className="flex-1 py-3.5 px-4 rounded-xl bg-[#596B45] hover:bg-[#4A5939] text-[#F7F4EE] font-semibold text-[15px] transition-colors"
+                          >
+                            Accept Order
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => updateOrderStatus(order.id, 'rejected')}
+                            className="py-3.5 px-4 rounded-xl bg-rose-100 hover:bg-rose-200 text-rose-800 font-semibold text-[15px] transition-colors"
+                          >
+                            Reject
+                          </button>
+                        </>
+                      )}
+
+                      {order.status === 'accepted' && (
+                        <button
+                          type="button"
+                          onClick={() => updateOrderStatus(order.id, 'preparing')}
+                          className="flex-1 py-3.5 px-4 rounded-xl bg-[#171715] hover:bg-[#2C2C28] text-[#F7F4EE] font-semibold text-[15px] transition-colors"
+                        >
+                          Start Preparing
+                        </button>
+                      )}
+
+                      {order.status === 'preparing' && (
+                        <button
+                          type="button"
+                          onClick={() => updateOrderStatus(order.id, 'ready')}
+                          className="flex-1 py-3.5 px-4 rounded-xl bg-[#B69A63] hover:bg-[#A68A53] text-[#171715] font-semibold text-[15px] transition-colors flex items-center justify-center gap-1.5"
+                        >
+                          <Check className="w-4 h-4" />
+                          <span>Mark Ready</span>
+                        </button>
+                      )}
+
+                      {order.status === 'ready' && (
+                        <button
+                          type="button"
+                          onClick={() => updateOrderStatus(order.id, 'served')}
+                          className="flex-1 py-3.5 px-4 rounded-xl bg-[#596B45] hover:bg-[#4A5939] text-[#F7F4EE] font-semibold text-[15px] transition-colors flex items-center justify-center gap-1.5"
+                        >
+                          <CheckCircle className="w-4 h-4" />
+                          <span>Mark Served</span>
+                        </button>
+                      )}
+
+                      {order.status === 'served' && (
+                        <div className="flex-1 py-3.5 rounded-xl bg-[#EDE7DC] text-[#77736D] font-medium text-[15px] text-center">
+                          Served
+                        </div>
+                      )}
+
+                      {order.status === 'rejected' && (
+                        <div className="flex-1 py-3.5 rounded-xl bg-rose-50 text-rose-700 font-medium text-[15px] text-center">
+                          Rejected
+                        </div>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => setSelectedOrder(order)}
+                        className="p-3.5 rounded-xl border border-[#E2DBD0] hover:border-[#596B45] text-[#77736D] hover:text-[#20201E]"
+                        aria-label={`Inspect ticket ${order.id}`}
+                      >
+                        <Eye className="w-5 h-5" />
+                      </button>
+                    </div>
+                  </div>
+                </article>
+              );
+            })
+          )}
+        </div>
+      </div>
+
+      {/* Ticket Audit Modal */}
+      {selectedOrder && (
+        <ModalDialog
+          open={Boolean(selectedOrder)}
+          onClose={() => setSelectedOrder(null)}
+          labelledBy="waiter-ticket-title"
+          maxWidthClass="max-w-lg"
+        >
+          <div className="bg-white rounded-2xl border border-[#E2DBD0] shadow-2xl overflow-hidden max-h-[92dvh] flex flex-col">
+            <div className="p-6 sm:p-7 bg-[#171715] text-[#F7F4EE] flex items-center justify-between">
+              <div>
+                <h1 id="waiter-ticket-title" className="font-display text-3xl font-medium">
+                  Ticket #{selectedOrder.id} · Table {selectedOrder.tableNumber}
+                </h1>
+                <p className="text-[15px] text-[#A9A39A] mt-0.5">Kitchen summary &amp; activity log</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedOrder(null)}
+                aria-label="Close ticket details"
+                className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center"
+              >
+                <XCircle className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-6 sm:p-7 overflow-y-auto space-y-5 flex-1 text-[15px]">
+              <div className="grid grid-cols-2 gap-4 p-4 rounded-xl bg-[#F7F4EE] border border-[#E2DBD0]">
+                <div>
+                  <div className="text-[#77736D]">Table</div>
+                  <div className="font-semibold text-[#20201E] mt-0.5">
+                    Table {selectedOrder.tableNumber}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[#77736D]">Guest</div>
+                  <div className="font-semibold text-[#20201E] mt-0.5">
+                    {selectedOrder.customerName || 'Walk-In Guest'}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[#77736D]">Placed</div>
+                  <div className="font-mono font-semibold text-[#20201E] mt-0.5">
+                    {new Date(selectedOrder.createdAt).toLocaleTimeString()}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[#77736D]">Payment</div>
+                  <div className="font-semibold uppercase text-[#596B45] mt-0.5">
+                    {selectedOrder.paymentStatus} ({selectedOrder.paymentMethod})
+                  </div>
+                </div>
+              </div>
+
+              <div className="border border-[#E2DBD0] rounded-xl p-5 space-y-2.5">
+                {selectedOrder.items.map((i, idx) => (
+                  <div
+                    key={idx}
+                    className="flex justify-between py-1.5 border-b border-[#E2DBD0]/60 last:border-0"
+                  >
+                    <span>
+                      <strong className="text-[#20201E]">{i.quantity}×</strong> {i.name}
+                    </span>
+                    <span className="font-mono">₹{i.price * i.quantity}</span>
+                  </div>
+                ))}
+                <div className="pt-3 flex justify-between font-semibold text-[18px] text-[#20201E]">
+                  <span>Total Amount</span>
+                  <span className="font-mono">₹{selectedOrder.total.toFixed(2)}</span>
+                </div>
+              </div>
+
+              <div>
+                <div className="type-eyebrow text-[#77736D] mb-2.5 flex items-center gap-2">
+                  <History className="w-4 h-4" />
+                  <span>Activity Audit</span>
+                </div>
+                <div className="space-y-2.5 border border-[#E2DBD0] rounded-xl p-4 bg-[#F7F4EE]/60">
+                  {selectedOrder.history.map((h, idx) => (
+                    <div key={idx} className="flex items-start gap-2.5 text-[14px]">
+                      <span className="text-[#77736D] font-mono shrink-0">
+                        {new Date(h.timestamp).toLocaleTimeString([], {
+                          hour: '2-digit',
+                          minute: '2-digit'
+                        })}
+                      </span>
+                      <span className="text-[#20201E]">
+                        <strong className="capitalize">{h.actor}:</strong> {h.action}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          </div>
+        </ModalDialog>
+      )}
+    </div>
+  );
+};
