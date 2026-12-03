@@ -82,6 +82,7 @@ export const RestaurantStorefront: React.FC<RestaurantStorefrontProps> = ({
     requestedDietary,
     setRequestedDietary
   } = useDemo();
+  const cartQuantity = cart.reduce((total, item) => total + item.quantity, 0);
 
   const selectedCategory = requestedMenuCategory || 'All';
   const selectedCollection = requestedCollection;
@@ -1486,15 +1487,15 @@ export const RestaurantStorefront: React.FC<RestaurantStorefrontProps> = ({
         </footer>
       </div>
 
-      {/* Always-accessible floating View Order / Table Status bar on Homepage (Mobile, Tablet, Desktop) */}
-      <div className="fixed bottom-[70px] left-3 right-3 lg:bottom-5 lg:left-5 lg:right-5 max-w-2xl mx-auto z-30">
-        {cart.length > 0 ? (
+      {/* Floating View Order bar on Homepage (Mobile, Tablet, Desktop) */}
+      {cartQuantity > 0 && (
+        <div className="fixed bottom-[70px] left-3 right-3 lg:bottom-5 lg:left-5 lg:right-5 max-w-2xl mx-auto z-30">
           <div className="bg-[#20201E] text-[#F7F4EE] p-3.5 sm:p-5 rounded-2xl shadow-2xl border border-[#B69A63]/45 flex items-center justify-between gap-2.5 sm:gap-3">
             <div className="flex items-center gap-3 min-w-0">
               <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-xl bg-[#B69A63] text-[#20201E] flex items-center justify-center font-bold relative shrink-0">
                 <UtensilsCrossed className="w-4 h-4 sm:w-5 sm:h-5" />
                 <span className="absolute -top-1.5 -right-1.5 bg-[#596B45] text-[#F7F4EE] text-[11px] font-mono font-bold w-5 h-5 rounded-full flex items-center justify-center border border-[#20201E]">
-                  {cart.reduce((a, b) => a + b.quantity, 0)}
+                  {cartQuantity}
                 </span>
               </div>
               <div className="min-w-0">
@@ -1527,49 +1528,8 @@ export const RestaurantStorefront: React.FC<RestaurantStorefrontProps> = ({
               </button>
             </div>
           </div>
-        ) : (
-          <div className="bg-[#20201E] text-[#F7F4EE] p-3.5 sm:p-4 rounded-2xl shadow-2xl border border-[#B69A63]/45 flex items-center justify-between gap-2.5">
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="w-10 h-10 rounded-xl bg-[#493528] text-[#B69A63] flex items-center justify-center shrink-0">
-                <UtensilsCrossed className="w-5 h-5" />
-              </div>
-              <div className="min-w-0">
-                <div className="text-[11px] sm:text-[12px] text-[#B69A63] uppercase tracking-[0.12em] font-semibold truncate">
-                  {tableDisplayLabel ? `${tableDisplayLabel} · Dining Menu` : 'Dining Menu'}
-                </div>
-                <div className="text-[13px] sm:text-[15px] text-[#EDE7DC] font-medium truncate">
-                  {tableOrders.length > 0
-                    ? `${tableOrders.length} active · Visit ₹${tableOrders
-                        .filter((o) => o.status !== 'rejected')
-                        .reduce((s, o) => s + o.total, 0)
-                        .toFixed(0)}`
-                    : '0 dishes selected'}
-                </div>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2 shrink-0">
-              {tableOrders.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setMyOrdersModalOpen(true)}
-                  className="px-3 py-2.5 rounded-[10px] bg-white/10 hover:bg-white/20 text-[#F7F4EE] text-[12px] sm:text-[13px] font-semibold whitespace-nowrap"
-                >
-                  Ordered ({tableOrders.length})
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => setOrderModalOpen(true)}
-                className="btn-editorial-primary btn-editorial-compact shrink-0"
-              >
-                <span>View Order</span>
-                <ChevronRight className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-              </button>
-            </div>
-          </div>
-        )}
-      </div>
+        </div>
+      )}
 
       <MyTableOrdersDialog
         open={myOrdersModalOpen}

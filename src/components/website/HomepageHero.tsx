@@ -21,6 +21,15 @@ export const HomepageHero: React.FC<HomepageHeroProps> = ({ onExploreMenu }) => 
         decoding="async"
         className="md:hidden absolute inset-0 w-full h-full object-cover object-center pointer-events-none select-none"
       />
+      <img
+        src="/images/hero-desktop.svg"
+        alt=""
+        aria-hidden="true"
+        width={1600}
+        height={800}
+        decoding="async"
+        className="hidden md:block absolute inset-0 w-full h-full object-cover object-center pointer-events-none select-none"
+      />
       <div className="relative z-10 editorial-container py-9 sm:py-16 lg:py-24">
         <div className="max-w-2xl mx-auto flex flex-col items-center text-center space-y-4 sm:space-y-6">
           <BrandLogo tone="dark" size="sm" align="center" />
@@ -29,7 +38,7 @@ export const HomepageHero: React.FC<HomepageHeroProps> = ({ onExploreMenu }) => 
             Good Food. Beautiful Moments.
           </h1>
 
-          <p className="text-[14px] sm:text-[16px] text-[#77736D] leading-relaxed max-w-md">
+          <p className="text-[14px] sm:text-[16px] text-[#493528] leading-relaxed max-w-md">
             Discover delicious food, thoughtfully prepared for you.
           </p>
 
