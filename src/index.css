@@ -193,6 +193,28 @@
   background-color: var(--color-olive-hover);
 }
 
+.btn-editorial-primary.btn-editorial-compact {
+  gap: 0.375rem;
+  padding: 8px 14px;
+  font-size: 0.8125rem;
+}
+
+@media (min-width: 640px) {
+  .btn-editorial-primary.btn-editorial-compact {
+    gap: 0.45rem;
+    padding: 10px 18px;
+    font-size: 0.875rem;
+  }
+}
+
+@media (min-width: 1024px) {
+  .btn-editorial-primary.btn-editorial-compact {
+    gap: 0.5rem;
+    padding: 10px 20px;
+    font-size: 0.875rem;
+  }
+}
+
 .btn-editorial-secondary {
   display: inline-flex;
   align-items: center;

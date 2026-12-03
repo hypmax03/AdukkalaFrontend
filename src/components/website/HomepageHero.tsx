@@ -24,7 +24,7 @@ export const HomepageHero: React.FC<HomepageHeroProps> = ({ onExploreMenu }) => 
             Discover delicious food, thoughtfully prepared for you.
           </p>
 
-          <div className="w-full sm:w-auto pt-1">
+          <div className="hidden md:block w-full sm:w-auto pt-1">
             <button
               type="button"
               onClick={onExploreMenu}

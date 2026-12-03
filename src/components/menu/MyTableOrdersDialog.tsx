@@ -1,5 +1,6 @@
 import React from 'react';
 import type { Order } from '../../types';
+import { formatTableLabel } from '../../utils/tableDisplay';
 import { ModalDialog } from '../common/ModalDialog';
 import { BrandLogo } from '../common/BrandLogo';
 import { X, ClipboardList, ArrowRight, UtensilsCrossed, Clock } from 'lucide-react';
@@ -28,6 +29,7 @@ export const MyTableOrdersDialog: React.FC<MyTableOrdersDialogProps> = ({
   tableOrders,
   onTrackOrder
 }) => {
+  const tableLabel = formatTableLabel(currentTable);
   const activeOrders = tableOrders.filter((o) => o.status !== 'rejected');
   const combinedTotal = activeOrders.reduce((sum, o) => sum + o.total, 0);
   const totalDishes = activeOrders.reduce(
@@ -48,7 +50,7 @@ export const MyTableOrdersDialog: React.FC<MyTableOrdersDialogProps> = ({
             <BrandLogo tone="light" size="sm" />
             <div className="flex flex-wrap items-center gap-2.5 pt-1">
               <h1 id="my-ordered-title" className="font-display text-2xl sm:text-3xl font-medium">
-                What You Ordered · Table {currentTable}
+                What You Ordered{tableLabel ? ` · ${tableLabel}` : ''}
               </h1>
             </div>
           </div>
@@ -68,7 +70,7 @@ export const MyTableOrdersDialog: React.FC<MyTableOrdersDialogProps> = ({
             <div className="text-center py-10 space-y-3">
               <ClipboardList className="w-11 h-11 text-[#B69A63] mx-auto opacity-70" />
               <div className="font-display text-2xl text-[#20201E]">
-                No orders placed yet for Table {currentTable}
+                No orders placed yet{tableLabel ? ` for ${tableLabel}` : ''}
               </div>
               <p className="text-[14px] text-[#77736D] max-w-sm mx-auto">
                 Tap <strong>Add to Order</strong> on any Kerala dish and click <strong>View Order</strong> to send your order to the kitchen.
@@ -79,7 +81,7 @@ export const MyTableOrdersDialog: React.FC<MyTableOrdersDialogProps> = ({
               <div className="p-4 rounded-xl bg-white border border-[#E2DBD0] flex items-center justify-between gap-4">
                 <div>
                   <div className="text-[11px] uppercase tracking-[0.14em] text-[#596B45] font-semibold">
-                    Table {currentTable} Summary
+                    {tableLabel ? `${tableLabel} Summary` : 'Visit Summary'}
                   </div>
                   <div className="text-[14px] sm:text-[15px] text-[#20201E] font-medium mt-0.5">
                     {activeOrders.length} active {activeOrders.length === 1 ? 'round' : 'rounds'} · {totalDishes} dishes ordered

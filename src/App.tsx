@@ -25,6 +25,9 @@ const WebsitePreview = lazy(() =>
 const LoginPage = lazy(() =>
   import('./components/auth/LoginPage').then((m) => ({ default: m.LoginPage }))
 );
+const ProfilePage = lazy(() =>
+  import('./components/auth/ProfilePage').then((m) => ({ default: m.ProfilePage }))
+);
 const UnauthorizedPage = lazy(() =>
   import('./components/auth/UnauthorizedPage').then((m) => ({ default: m.UnauthorizedPage }))
 );
@@ -52,6 +55,7 @@ const AppContent: React.FC = () => {
           <Suspense fallback={<WorkspaceFallback />}>
             {activeWorkspace === 'landing' && <LandingPage />}
             {activeWorkspace === 'tracking' && <OrderTracking />}
+            {activeWorkspace === 'profile' && <ProfilePage />}
             {activeWorkspace === 'waiter' && <WaiterDashboard />}
             {activeWorkspace === 'owner' && <OwnerDashboard />}
             {activeWorkspace === 'qr' && <QRCodeManager />}

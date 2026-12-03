@@ -15,6 +15,7 @@ import { TableOrderDialog } from '../menu/CartCheckoutDialog';
 import { MyTableOrdersDialog } from '../menu/MyTableOrdersDialog';
 import { MenuDishCard } from '../menu/MenuDishCard';
 import { filterMenuItems, type DietaryFilterType } from '../../utils/menuFilter';
+import { formatTableLabel } from '../../utils/tableDisplay';
 import {
   ArrowRight,
   Clock,
@@ -30,7 +31,6 @@ import {
   ChevronRight,
   ChevronDown,
   ChevronUp,
-  Award,
   SlidersHorizontal
 } from 'lucide-react';
 
@@ -118,24 +118,38 @@ export const RestaurantStorefront: React.FC<RestaurantStorefrontProps> = ({
 
   const activeConfig = config || websiteConfig;
 
-  const categoriesList = useMemo(() => {
-    const cats = ['All', ...categoryObjects.map((c) => c.name)];
-    if (!cats.includes('Biryani')) {
-      cats.splice(3, 0, 'Biryani');
-    }
-    menuItems.forEach((item) => {
-      if (!cats.includes(item.category)) cats.push(item.category);
+  const categoryEntries = useMemo(() => {
+    const seen = new Set<string>();
+    const list: { name: string; bannerImage: string }[] = [];
+    categoryObjects.forEach((c) => {
+      if (!seen.has(c.name)) {
+        seen.add(c.name);
+        list.push({ name: c.name, bannerImage: c.bannerImage });
+      }
     });
-    return cats;
+    menuItems.forEach((item) => {
+      if (!seen.has(item.category)) {
+        seen.add(item.category);
+        list.push({ name: item.category, bannerImage: item.image });
+      }
+    });
+    return list;
   }, [categoryObjects, menuItems]);
 
+  const categoriesList = useMemo(
+    () => ['All', ...categoryEntries.map((c) => c.name)],
+    [categoryEntries]
+  );
+
+  const tableDisplayLabel = formatTableLabel(currentTable);
+
   const tableOrders = useMemo(
-    () => orders.filter((o) => o.tableNumber === currentTable),
+    () => (currentTable ? orders.filter((o) => o.tableNumber === currentTable) : []),
     [orders, currentTable]
   );
 
   const currentTableObj = useMemo(
-    () => tables.find((t) => t.id === currentTable) || null,
+    () => (currentTable ? tables.find((t) => t.id === currentTable) || null : null),
     [tables, currentTable]
   );
 
@@ -156,6 +170,9 @@ export const RestaurantStorefront: React.FC<RestaurantStorefrontProps> = ({
   );
 
   const groupedFilteredSections = useMemo(() => {
+    if (selectedCategory !== 'All' && !selectedCollection && filteredItems.length > 0) {
+      return [[selectedCategory, filteredItems]] as [string, MenuItem[]][];
+    }
     const groups = new Map<string, MenuItem[]>();
     filteredItems.forEach((item) => {
       const list = groups.get(item.category) || [];
@@ -163,7 +180,7 @@ export const RestaurantStorefront: React.FC<RestaurantStorefrontProps> = ({
       groups.set(item.category, list);
     });
     return Array.from(groups.entries());
-  }, [filteredItems]);
+  }, [filteredItems, selectedCategory, selectedCollection]);
 
   const hasActiveFilter = Boolean(
     searchQuery.trim() ||
@@ -504,7 +521,7 @@ export const RestaurantStorefront: React.FC<RestaurantStorefrontProps> = ({
                     </div>
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="font-display text-[20px] font-semibold text-[#20201E]">
-                        Ordering for Table {currentTable}
+                        {tableDisplayLabel ? `Ordering for ${tableDisplayLabel}` : 'Select Your Dining Table'}
                       </span>
                       {currentTableObj && (
                         <span className="text-[14px] text-[#77736D]">· {currentTableObj.section}</span>
@@ -515,9 +532,10 @@ export const RestaurantStorefront: React.FC<RestaurantStorefrontProps> = ({
                         onChange={(e) => setCurrentTable(e.target.value)}
                         className="ml-1 px-2.5 py-1 rounded-lg bg-[#F7F4EE] border border-[#E2DBD0] text-[13px] font-mono font-semibold text-[#20201E] cursor-pointer focus:outline-none focus:border-[#596B45]"
                       >
+                        <option value="">Select Table</option>
                         {tables.map((t) => (
                           <option key={t.id} value={t.id}>
-                            Table {t.id}
+                            {formatTableLabel(t.id)}
                           </option>
                         ))}
                       </select>
@@ -560,51 +578,104 @@ export const RestaurantStorefront: React.FC<RestaurantStorefrontProps> = ({
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-[#E2DBD0]/80">
-                <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
-                  {categoriesList.map((cat) => {
-                    const active = selectedCategory === cat && !selectedCollection;
+              {/* Veg / Non-Veg Filter above Food Categories */}
+              <div className="pt-4 border-t border-[#E2DBD0]/80 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2DBD0]">
+                  <div
+                    role="tablist"
+                    aria-label="Filter menu by Veg or Non-Veg"
+                    className="flex items-center gap-6"
+                  >
+                    {(
+                      [
+                        { id: 'all', label: 'All' },
+                        { id: 'veg', label: 'Veg', isVeg: true },
+                        { id: 'non-veg', label: 'Non-Veg', isVeg: false }
+                      ] as { id: DietaryFilterType; label: string; isVeg?: boolean }[]
+                    ).map((opt) => {
+                      const active = dietaryFilter === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          onClick={() => handleSelectDietary(opt.id)}
+                          className={`pb-2.5 -mb-px border-b-2 text-[14px] font-semibold inline-flex items-center gap-2 transition-colors ${
+                            active
+                              ? 'border-[#596B45] text-[#20201E]'
+                              : 'border-transparent text-[#77736D] hover:text-[#20201E]'
+                          }`}
+                        >
+                          {opt.isVeg !== undefined && <DietaryMark isVeg={opt.isVeg} />}
+                          <span>{opt.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {hasActiveFilter && (
+                    <button
+                      type="button"
+                      onClick={handleResetFilters}
+                      className="pb-2.5 text-[13px] font-semibold text-[#596B45] hover:underline"
+                    >
+                      Reset Filters
+                    </button>
+                  )}
+                </div>
+
+                {/* Clean Category Cards (No pill-style toggles) */}
+                <div className="grid grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => handleSelectCategory('All')}
+                    className={`flex items-center gap-2.5 p-2 rounded-xl border text-left transition-colors ${
+                      selectedCategory === 'All' && !selectedCollection
+                        ? 'border-[#596B45] bg-[#596B45]/10 text-[#20201E]'
+                        : 'border-[#E2DBD0] bg-[#F7F4EE]/70 hover:bg-[#EDE7DC]/70 text-[#20201E]'
+                    }`}
+                  >
+                    <img
+                      src="/images/menu/kerala-sadya-banana-leaf.webp"
+                      alt="All Menu"
+                      width={800}
+                      height={600}
+                      loading="lazy"
+                      className="w-10 h-10 rounded-lg object-cover shrink-0 bg-[#EDE7DC]"
+                    />
+                    <span className="text-[13px] font-semibold leading-tight line-clamp-2">
+                      All Menu
+                    </span>
+                  </button>
+
+                  {categoryEntries.map((cat) => {
+                    const active = selectedCategory === cat.name && !selectedCollection;
                     return (
                       <button
-                        key={cat}
+                        key={cat.name}
                         type="button"
-                        onClick={() => handleSelectCategory(cat)}
-                        className={`px-3.5 py-2 rounded-xl text-[13px] font-medium whitespace-nowrap transition-colors ${
+                        onClick={() => handleSelectCategory(active ? 'All' : cat.name)}
+                        className={`flex items-center gap-2.5 p-2 rounded-xl border text-left transition-colors ${
                           active
-                            ? 'bg-[#596B45] text-[#F7F4EE]'
-                            : 'bg-[#F7F4EE] hover:bg-[#EDE7DC] text-[#77736D] hover:text-[#20201E] border border-[#E2DBD0]'
+                            ? 'border-[#596B45] bg-[#596B45]/10 text-[#20201E]'
+                            : 'border-[#E2DBD0] bg-[#F7F4EE]/70 hover:bg-[#EDE7DC]/70 text-[#20201E]'
                         }`}
                       >
-                        {cat === 'All' ? 'All Sections' : cat}
+                        <img
+                          src={cat.bannerImage}
+                          alt={cat.name}
+                          width={800}
+                          height={600}
+                          loading="lazy"
+                          className="w-10 h-10 rounded-lg object-cover shrink-0 bg-[#EDE7DC]"
+                        />
+                        <span className="text-[13px] font-semibold leading-tight line-clamp-2">
+                          {cat.name}
+                        </span>
                       </button>
                     );
                   })}
-                </div>
-
-                <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
-                  {(
-                    [
-                      { id: 'all', label: `All (${menuItems.length})` },
-                      { id: 'veg', label: 'Pure Veg' },
-                      { id: 'non-veg', label: 'Non-Veg' },
-                      { id: 'bestseller', label: 'Bestsellers', icon: <Award className="w-3.5 h-3.5 text-[#B69A63]" /> },
-                      { id: 'special', label: 'Chef’s Special', icon: <Sparkles className="w-3.5 h-3.5 text-[#B69A63]" /> }
-                    ] as { id: DietaryFilterType; label: string; icon?: React.ReactNode }[]
-                  ).map((d) => (
-                    <button
-                      key={d.id}
-                      type="button"
-                      onClick={() => handleSelectDietary(d.id)}
-                      className={`px-3 py-1.5 rounded-full text-[12.5px] font-medium whitespace-nowrap inline-flex items-center gap-1.5 transition-colors ${
-                        dietaryFilter === d.id
-                          ? 'bg-[#20201E] text-[#F7F4EE]'
-                          : 'bg-[#EDE7DC]/75 text-[#20201E] hover:bg-[#EDE7DC]'
-                      }`}
-                    >
-                      {d.icon}
-                      <span>{d.label}</span>
-                    </button>
-                  ))}
                 </div>
               </div>
             </div>
@@ -1530,7 +1601,7 @@ export const RestaurantStorefront: React.FC<RestaurantStorefrontProps> = ({
               </div>
               <div className="min-w-0">
                 <div className="text-[11px] sm:text-[12px] text-[#B69A63] uppercase tracking-[0.12em] font-semibold truncate">
-                  Table {currentTable} · Selected
+                  {tableDisplayLabel ? `${tableDisplayLabel} · Selected` : 'Selected Order'}
                 </div>
                 <div className="text-[16px] sm:text-[20px] font-mono font-semibold text-[#F7F4EE]">
                   ₹{cartGrandTotal.toFixed(2)}
@@ -1551,10 +1622,10 @@ export const RestaurantStorefront: React.FC<RestaurantStorefrontProps> = ({
               <button
                 type="button"
                 onClick={() => setOrderModalOpen(true)}
-                className="btn-editorial-primary shrink-0"
+                className="btn-editorial-primary btn-editorial-compact shrink-0"
               >
                 <span>View Order</span>
-                <ChevronRight className="w-4 h-4 sm:w-5 sm:h-5" />
+                <ChevronRight className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
               </button>
             </div>
           </div>
@@ -1566,7 +1637,7 @@ export const RestaurantStorefront: React.FC<RestaurantStorefrontProps> = ({
               </div>
               <div className="min-w-0">
                 <div className="text-[11px] sm:text-[12px] text-[#B69A63] uppercase tracking-[0.12em] font-semibold truncate">
-                  Table {currentTable} · Dining Menu
+                  {tableDisplayLabel ? `${tableDisplayLabel} · Dining Menu` : 'Dining Menu'}
                 </div>
                 <div className="text-[13px] sm:text-[15px] text-[#EDE7DC] font-medium truncate">
                   {tableOrders.length > 0
@@ -1592,10 +1663,10 @@ export const RestaurantStorefront: React.FC<RestaurantStorefrontProps> = ({
               <button
                 type="button"
                 onClick={() => setOrderModalOpen(true)}
-                className="btn-editorial-primary shrink-0"
+                className="btn-editorial-primary btn-editorial-compact shrink-0"
               >
                 <span>View Order</span>
-                <ChevronRight className="w-4 h-4 sm:w-5 sm:h-5" />
+                <ChevronRight className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
               </button>
             </div>
           </div>

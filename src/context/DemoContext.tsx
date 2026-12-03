@@ -44,14 +44,20 @@ interface DemoContextType {
   // Auth
   authUser: AuthUser | null;
   authLoading: boolean;
-  loginStaff: (email: string, password: string) => Promise<{ ok: boolean; error?: string; user?: AuthUser }>;
+  loginStaff: (identifier: string, password: string) => Promise<{ ok: boolean; error?: string; user?: AuthUser }>;
+  registerCustomer: (payload: {
+    name: string;
+    username?: string;
+    email: string;
+    password: string;
+  }) => Promise<{ ok: boolean; error?: string; user?: AuthUser }>;
   logoutStaff: () => Promise<void>;
   refreshAuth: () => Promise<AuthUser | null>;
   staffUsers: AuthUser[];
   loadStaffUsers: () => Promise<void>;
-  createStaffUser: (payload: { name: string; email: string; password: string; role: UserRole }) => Promise<{ ok: boolean; error?: string }>;
+  createStaffUser: (payload: { name: string; username?: string; email: string; password: string; role: UserRole }) => Promise<{ ok: boolean; error?: string }>;
   toggleStaffUserStatus: (userId: string) => Promise<void>;
-  updateStaffUserRole: (userId: string, role: 'manager' | 'staff') => Promise<void>;
+  updateStaffUserRole: (userId: string, role: 'customer' | 'manager' | 'staff') => Promise<void>;
 
   // Table & Menu Selection
   currentTable: string;
@@ -101,9 +107,11 @@ interface DemoContextType {
 
   // Orders (MongoDB persisted)
   orders: Order[];
+  myOrders: Order[];
   activeOrderId: string | null;
   setActiveOrderId: (id: string | null) => void;
   refreshOrders: () => Promise<void>;
+  refreshMyOrders: () => Promise<void>;
   placeOrder: (options?: {
     paymentPreference?: 'online' | 'restaurant';
     orderType?: 'dine-in' | 'pickup' | 'delivery';
@@ -194,6 +202,7 @@ export function routeRolesFor(
   ws: WorkspaceType,
   ownerTab: OwnerTabType = 'overview'
 ): UserRole[] | null {
+  if (ws === 'profile') return ['customer', 'admin', 'manager', 'staff'];
   if (ws === 'waiter') return ['admin', 'manager', 'staff'];
   if (ws === 'qr') return ['admin', 'manager'];
   if (ws === 'website') return ['admin'];
@@ -208,6 +217,7 @@ export function routeRolesFor(
 export function workspaceToPath(ws: WorkspaceType, ownerTab: OwnerTabType = 'overview'): string {
   if (ws === 'landing') return '/';
   if (ws === 'tracking') return '/orders';
+  if (ws === 'profile') return '/profile';
   if (ws === 'login') return '/login';
   if (ws === 'unauthorized') return '/unauthorized';
   if (ws === 'waiter') return '/staff/dashboard';
@@ -315,6 +325,9 @@ function parseLocationRoute(): {
   if (pathname === '/website') {
     return { workspace: 'website', ownerTab: 'overview', tableParam, isExplicitProtectedUrl: true, pathRoleOverride: ['admin'], redirectHomeUrl: null };
   }
+  if (pathname === '/profile' || pathname.startsWith('/profile/') || pathname === '/account' || pathname.startsWith('/account/')) {
+    return { workspace: 'profile', ownerTab: 'overview', tableParam, isExplicitProtectedUrl: true, pathRoleOverride: ['customer', 'admin', 'manager', 'staff'], redirectHomeUrl: null };
+  }
   if (pathname === '/orders') {
     return { workspace: 'tracking', ownerTab: 'overview', tableParam, isExplicitProtectedUrl: false, pathRoleOverride: null, redirectHomeUrl: null };
   }
@@ -334,6 +347,7 @@ function parseLocationRoute(): {
   const validWorkspaces: WorkspaceType[] = [
     'landing',
     'tracking',
+    'profile',
     'waiter',
     'owner',
     'qr',
@@ -388,12 +402,13 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [staffUsers, setStaffUsers] = useState<AuthUser[]>([]);
 
   const [currentTable, setCurrentTableState] = useState<string>(
-    initialRoute.tableParam || savedDraft?.currentTable || '08'
+    initialRoute.tableParam || savedDraft?.currentTable || ''
   );
   const [categories, setCategories] = useState<CategoryInfo[]>(INITIAL_CATEGORIES);
   const [menuItems, setMenuItems] = useState<MenuItem[]>(INITIAL_MENU_ITEMS);
   const [tables, setTables] = useState<TableInfo[]>(INITIAL_TABLES);
   const [orders, setOrders] = useState<Order[]>([]);
+  const [myOrders, setMyOrders] = useState<Order[]>([]);
   const [activeOrderId, setActiveOrderId] = useState<string | null>(savedDraft?.activeOrderId || null);
   const [cart, setCart] = useState<CartItem[]>(Array.isArray(savedDraft?.cart) ? savedDraft.cart : []);
   const [websiteConfig, setWebsiteConfig] = useState<WebsiteConfig>(INITIAL_WEBSITE_CONFIG);
@@ -427,7 +442,10 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (role === 'manager') {
         return { workspace: 'owner', ownerTab: 'orders', path: '/admin/orders' };
       }
-      return { workspace: 'waiter', path: '/staff/dashboard' };
+      if (role === 'staff') {
+        return { workspace: 'waiter', path: '/staff/dashboard' };
+      }
+      return { workspace: 'profile', path: '/profile' };
     },
     []
   );
@@ -457,10 +475,15 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (typeof window === 'undefined') return;
       const targetPath = workspaceToPath(ws, tab);
       const currentParams = new URLSearchParams(window.location.search);
-      const shouldKeepTable = ws === 'landing' && (currentParams.has('table') || Boolean(tableId));
+      const effectiveTable = (tableId ?? '').trim();
+      const shouldKeepTable =
+        (ws === 'landing' || ws === 'tracking') && Boolean(effectiveTable);
       let url = targetPath;
-      if (shouldKeepTable && tableId) {
-        currentParams.set('table', tableId);
+      if (shouldKeepTable) {
+        const urlTableVal = /^\d+$/.test(effectiveTable)
+          ? String(Number(effectiveTable))
+          : effectiveTable;
+        currentParams.set('table', urlTableVal);
         currentParams.delete('view');
         const qs = currentParams.toString();
         url = qs ? `${targetPath}?${qs}` : targetPath;
@@ -560,6 +583,34 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, [currentTable, activeOrderId, cart, guestProfile]);
 
+  const handleSessionExpired = useCallback(() => {
+    setAuthUser(null);
+    setMyOrders([]);
+    setStaffUsers([]);
+    setFoodReviews([]);
+    setPathRoleOverride(null);
+    showToast('Session expired. Please log in again.');
+  }, [showToast]);
+
+  const refreshMyOrders = useCallback(
+    async (userOverride?: AuthUser | null) => {
+      const activeUser = userOverride !== undefined ? userOverride : authUser;
+      if (!activeUser) {
+        setMyOrders([]);
+        return;
+      }
+      try {
+        const data = await apiRequest<{ orders: Order[] }>('/api/orders/my');
+        setMyOrders(data.orders || []);
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) {
+          handleSessionExpired();
+        }
+      }
+    },
+    [authUser, handleSessionExpired]
+  );
+
   const refreshOrders = useCallback(
     async (userOverride?: AuthUser | null) => {
       const activeUser = userOverride !== undefined ? userOverride : authUser;
@@ -567,17 +618,26 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
         if (activeUser && ['admin', 'manager', 'staff'].includes(activeUser.role)) {
           const data = await apiRequest<{ orders: Order[] }>('/api/orders');
           setOrders(data.orders || []);
-        } else {
+        } else if (currentTable.trim()) {
           const data = await apiRequest<{ orders: Order[] }>(
             `/api/orders/table/${encodeURIComponent(currentTable)}`
           );
           setOrders(data.orders || []);
+        } else {
+          setOrders([]);
         }
-      } catch {
-        // Ignore transient polling errors cleanly
+        if (activeUser) {
+          await refreshMyOrders(activeUser);
+        } else {
+          setMyOrders([]);
+        }
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) {
+          handleSessionExpired();
+        }
       }
     },
-    [authUser, currentTable]
+    [authUser, currentTable, handleSessionExpired, refreshMyOrders]
   );
 
   const refreshAuth = useCallback(async (): Promise<AuthUser | null> => {
@@ -608,15 +668,17 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
       ]);
 
       if (!active) return;
-      if (menuRes) {
-        if (Array.isArray(menuRes.categories) && menuRes.categories.length > 0) {
+      if (!menuRes) {
+        showToast('Unable to connect to ADUKKALA backend API. Please verify the backend server is running.');
+      } else {
+        if (Array.isArray(menuRes.categories)) {
           setCategories(menuRes.categories);
         }
-        if (Array.isArray(menuRes.items) && menuRes.items.length > 0) {
+        if (Array.isArray(menuRes.items)) {
           setMenuItems(menuRes.items);
         }
       }
-      if (tablesRes && Array.isArray(tablesRes.tables) && tablesRes.tables.length > 0) {
+      if (tablesRes && Array.isArray(tablesRes.tables)) {
         setTables(tablesRes.tables);
       }
       if (settingsRes?.websiteConfig) {
@@ -630,7 +692,7 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return () => {
       active = false;
     };
-  }, [guestSessionId, refreshAuth, refreshOrders]);
+  }, [guestSessionId, refreshAuth, refreshOrders, showToast]);
 
   // Real-time refresh when signed in as Kitchen / Manager / Admin (4s poll + BroadcastChannel)
   useEffect(() => {
@@ -673,62 +735,91 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const setCurrentTable = useCallback(
     (tableId: string) => {
-      const normalized = normalizeTableParam(tableId) || tableId;
+      const normalized = tableId.trim() ? normalizeTableParam(tableId) || tableId.trim() : '';
       setCurrentTableState(normalized);
-      if (requestedWorkspace === 'landing') {
-        syncBrowserUrl('landing', ownerTab, normalized);
+      if (requestedWorkspace === 'landing' || requestedWorkspace === 'tracking') {
+        syncBrowserUrl(requestedWorkspace, ownerTab, normalized);
       }
       if (!authUser) {
-        void apiRequest<{ orders: Order[] }>(`/api/orders/table/${encodeURIComponent(normalized)}`)
-          .then((res) => setOrders(res.orders || []))
-          .catch(() => { });
+        if (normalized) {
+          void apiRequest<{ orders: Order[] }>(`/api/orders/table/${encodeURIComponent(normalized)}`)
+            .then((res) => setOrders(res.orders || []))
+            .catch(() => { });
+        } else {
+          setOrders([]);
+        }
       }
     },
     [authUser, ownerTab, requestedWorkspace, syncBrowserUrl]
   );
 
-  // Auth Actions
-  const loginStaff = async (email: string, password: string) => {
-    try {
-      const data = await apiRequest<{ user: AuthUser }>('/api/auth/login', {
-        method: 'POST',
-        body: JSON.stringify({ email, password })
-      });
-      setAuthUser(data.user);
-      setAuthLoading(false);
-      await refreshOrders(data.user);
+  const completeAuthenticatedSession = async (user: AuthUser, greetingVerb = 'Signed in') => {
+    setAuthUser(user);
+    setAuthLoading(false);
+    await refreshOrders(user);
 
-      // Navigate to intended path if authorized, otherwise user's permitted dashboard
-      let nextWs: WorkspaceType;
-      let nextTab: OwnerTabType = 'overview';
+    // Navigate to intended path if authorized, otherwise user's permitted dashboard/profile
+    let nextWs: WorkspaceType;
+    let nextTab: OwnerTabType = 'overview';
 
-      if (intendedPath) {
-        const tempUrl = new URL(intendedPath, window.location.origin);
-        window.history.replaceState({}, '', tempUrl.pathname + tempUrl.search);
-        const parsed = parseLocationRoute();
-        const allowed = parsed.pathRoleOverride ?? routeRolesFor(parsed.workspace, parsed.ownerTab);
-        if (!allowed || allowed.includes(data.user.role)) {
-          nextWs = parsed.workspace;
-          nextTab = parsed.ownerTab;
-        } else {
-          const permitted = getPermittedRouteForRole(data.user.role);
-          nextWs = permitted.workspace;
-          nextTab = permitted.ownerTab || 'overview';
-        }
-        setIntendedPath(null);
+    if (intendedPath) {
+      const tempUrl = new URL(intendedPath, window.location.origin);
+      window.history.replaceState({}, '', tempUrl.pathname + tempUrl.search);
+      const parsed = parseLocationRoute();
+      const allowed = parsed.pathRoleOverride ?? routeRolesFor(parsed.workspace, parsed.ownerTab);
+      if (!allowed || allowed.includes(user.role)) {
+        nextWs = parsed.workspace;
+        nextTab = parsed.ownerTab;
       } else {
-        const permitted = getPermittedRouteForRole(data.user.role);
+        const permitted = getPermittedRouteForRole(user.role);
         nextWs = permitted.workspace;
         nextTab = permitted.ownerTab || 'overview';
       }
+      setIntendedPath(null);
+    } else {
+      const permitted = getPermittedRouteForRole(user.role);
+      nextWs = permitted.workspace;
+      nextTab = permitted.ownerTab || 'overview';
+    }
 
-      setOwnerTabState(nextTab);
-      setRequestedWorkspace(nextWs);
-      syncBrowserUrl(nextWs, nextTab);
-      showToast(`Signed in as ${data.user.name} (${data.user.role.toUpperCase()})`);
+    setPathRoleOverride(null);
+    setOwnerTabState(nextTab);
+    setRequestedWorkspace(nextWs);
+    syncBrowserUrl(nextWs, nextTab);
+    showToast(`${greetingVerb} as ${user.name} (${user.role.toUpperCase()})`);
+  };
+
+  // Auth Actions
+  const loginStaff = async (identifier: string, password: string) => {
+    try {
+      const trimmed = identifier.trim();
+      const data = await apiRequest<{ user: AuthUser }>('/api/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({ identifier: trimmed, email: trimmed, password })
+      });
+      await completeAuthenticatedSession(data.user, 'Signed in');
       return { ok: true, user: data.user };
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Login failed.';
+      return { ok: false, error: message };
+    }
+  };
+
+  const registerCustomer = async (payload: {
+    name: string;
+    username?: string;
+    email: string;
+    password: string;
+  }) => {
+    try {
+      const data = await apiRequest<{ user: AuthUser }>('/api/auth/register', {
+        method: 'POST',
+        body: JSON.stringify(payload)
+      });
+      await completeAuthenticatedSession(data.user, 'Account created');
+      return { ok: true, user: data.user };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Registration failed.';
       return { ok: false, error: message };
     }
   };
@@ -740,8 +831,10 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
       // ignore
     }
     setAuthUser(null);
+    setMyOrders([]);
     setStaffUsers([]);
     setFoodReviews([]);
+    setIntendedPath(null);
     setPathRoleOverride(null);
     setRequestedWorkspace('login');
     syncBrowserUrl('login', 'overview');
@@ -760,6 +853,7 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const createStaffUser = async (payload: {
     name: string;
+    username?: string;
     email: string;
     password: string;
     role: UserRole;
@@ -791,7 +885,7 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  const updateStaffUserRole = async (userId: string, role: 'manager' | 'staff') => {
+  const updateStaffUserRole = async (userId: string, role: 'customer' | 'manager' | 'staff') => {
     try {
       const res = await apiRequest<{ user: AuthUser }>(`/api/users/${userId}/role`, {
         method: 'PATCH',
@@ -1049,6 +1143,11 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
 
     const targetTable = (tableNumber || currentTable).trim();
+    if (!targetTable) {
+      const msg = 'Please select your dining table before placing an order.';
+      showToast(msg);
+      return { ok: false, error: msg };
+    }
     pendingSubmitRef.current = true;
     try {
       const data = await apiRequest<{ order: Order; deduplicated?: boolean }>('/api/orders', {
@@ -1070,6 +1169,12 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const filtered = prev.filter((o) => o.id !== savedOrder.id);
         return [savedOrder, ...filtered];
       });
+      if (authUser) {
+        setMyOrders((prev) => {
+          const filtered = prev.filter((o) => o.id !== savedOrder.id);
+          return [savedOrder, ...filtered];
+        });
+      }
       setActiveOrderId(savedOrder.id);
       setTables((prev) =>
         prev.map((t) => (t.id === targetTable ? { ...t, currentOrderId: savedOrder.id } : t))
@@ -1104,6 +1209,7 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
         })
       });
       setOrders((prev) => prev.map((o) => (o.id === orderId ? res.order : o)));
+      setMyOrders((prev) => prev.map((o) => (o.id === orderId ? res.order : o)));
       notifyOrderSync();
       showToast(`Order #${orderId} updated.`);
     } catch (err) {
@@ -1120,6 +1226,7 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
         body: JSON.stringify({ token: target.publicToken, cancel: true })
       });
       setOrders((prev) => prev.map((o) => (o.id === orderId ? res.order : o)));
+      setMyOrders((prev) => prev.map((o) => (o.id === orderId ? res.order : o)));
       notifyOrderSync();
       showToast(`Order #${orderId} cancelled.`);
     } catch (err) {
@@ -1332,6 +1439,7 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
         authUser,
         authLoading,
         loginStaff,
+        registerCustomer,
         logoutStaff,
         refreshAuth,
         staffUsers,
@@ -1378,9 +1486,11 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
         updateGuestProfile,
         signOutGuest,
         orders,
+        myOrders,
         activeOrderId,
         setActiveOrderId,
         refreshOrders,
+        refreshMyOrders,
         placeOrder,
         updateExistingOrder,
         cancelOrder,

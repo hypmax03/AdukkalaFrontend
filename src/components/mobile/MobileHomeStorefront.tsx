@@ -5,6 +5,7 @@ import { DietaryMark, SwiggyAddButton } from '../menu/SwiggyDishAction';
 import { FoodRatingBadge } from '../menu/FoodRatingBadge';
 import { MenuDishCard } from '../menu/MenuDishCard';
 import type { DietaryFilterType } from '../../utils/menuFilter';
+import { formatTableLabel } from '../../utils/tableDisplay';
 import {
   Search,
   Sparkles,
@@ -22,7 +23,11 @@ const SHORT_CATEGORY_LABELS: Record<string, string> = {
   'Kerala Meals': 'Sadya',
   'Snacks & Street Food': 'Snacks',
   'Kerala Desserts': 'Desserts',
-  Beverages: 'Drinks'
+  Beverages: 'Drinks',
+  Biriyani: 'Biriyani',
+  Starters: 'Starters',
+  Grills: 'Grills',
+  'Main Course': 'Main Course'
 };
 
 interface MobileHomeStorefrontProps {
@@ -48,7 +53,6 @@ interface MobileHomeStorefrontProps {
 }
 
 export const MobileHomeStorefront: React.FC<MobileHomeStorefrontProps> = ({
-  categoriesList,
   selectedCategory,
   selectedCollectionTitle,
   dietaryFilter,
@@ -93,6 +97,7 @@ export const MobileHomeStorefront: React.FC<MobileHomeStorefrontProps> = ({
   const getCartQty = (id: string) => cart.find((c) => c.menuItem.id === id)?.quantity || 0;
 
   const isSearching = searchQuery.trim().length > 0;
+  const tableDisplayLabel = formatTableLabel(currentTable);
   const visibleLimit = isSearching ? filteredItems.length : batchSize + extraShown;
   const visibleFilteredItems = filteredItems.slice(0, visibleLimit);
   const remainingCount = filteredItems.length - visibleFilteredItems.length;
@@ -109,7 +114,7 @@ export const MobileHomeStorefront: React.FC<MobileHomeStorefrontProps> = ({
         <div className="flex items-center gap-2 min-w-0">
           <QrCode className="w-4 h-4 text-[#596B45] shrink-0" />
           <span className="text-[12px] font-semibold text-[#20201E] truncate">
-            Ordering for Table {currentTable}
+            {tableDisplayLabel ? `Ordering for ${tableDisplayLabel}` : 'Select your dining table'}
           </span>
         </div>
         <button
@@ -149,48 +154,60 @@ export const MobileHomeStorefront: React.FC<MobileHomeStorefrontProps> = ({
         </div>
       </form>
 
-      {/* Dietary Quick Chips */}
-      <div className="flex items-center gap-2 overflow-x-auto pb-0.5 scrollbar-none">
-        {(
-          [
-            { id: 'all', label: `All (${menuItems.length})` },
-            { id: 'veg', label: 'Pure Veg' },
-            { id: 'non-veg', label: 'Non-Veg' },
-            { id: 'bestseller', label: 'Bestsellers' },
-            { id: 'special', label: 'Chef’s Pick' }
-          ] as { id: DietaryFilterType; label: string }[]
-        ).map((chip) => (
+      {/* Veg / Non-Veg Filter above Food Categories */}
+      <div className="flex items-center justify-between gap-2 border-b border-[#E2DBD0]">
+        <div
+          role="tablist"
+          aria-label="Filter menu by Veg or Non-Veg"
+          className="flex items-center gap-5"
+        >
+          {(
+            [
+              { id: 'all', label: 'All' },
+              { id: 'veg', label: 'Veg', isVeg: true },
+              { id: 'non-veg', label: 'Non-Veg', isVeg: false }
+            ] as { id: DietaryFilterType; label: string; isVeg?: boolean }[]
+          ).map((opt) => {
+            const active = dietaryFilter === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => onSelectDietary(opt.id)}
+                className={`pb-2.5 -mb-px border-b-2 text-[13px] font-semibold inline-flex items-center gap-1.5 transition-colors ${
+                  active
+                    ? 'border-[#596B45] text-[#20201E]'
+                    : 'border-transparent text-[#77736D]'
+                }`}
+              >
+                {opt.isVeg !== undefined && <DietaryMark isVeg={opt.isVeg} />}
+                <span>{opt.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {hasActiveFilter && (
           <button
-            key={chip.id}
             type="button"
-            onClick={() => onSelectDietary(chip.id)}
-            className={`px-3 py-1.5 rounded-full text-[12px] font-medium whitespace-nowrap transition-colors ${
-              dietaryFilter === chip.id
-                ? 'bg-[#20201E] text-[#F7F4EE]'
-                : 'bg-white border border-[#E2DBD0] text-[#20201E]'
-            }`}
+            onClick={onResetFilters}
+            className="pb-2.5 text-[12px] font-semibold text-[#596B45] hover:underline shrink-0"
           >
-            {chip.label}
+            Reset
           </button>
-        ))}
+        )}
       </div>
 
-      {/* 2. Categories Square Icon Strip + View All */}
+      {/* 2. Categories Square Icon Strip (No pill-style toggles) */}
       <section className="space-y-3">
         <div className="flex items-center justify-between">
           <h2 className="font-display text-[18px] font-semibold text-[#20201E]">Categories</h2>
-          {hasActiveFilter ? (
+          {!hasActiveFilter && (
             <button
               type="button"
-              onClick={onResetFilters}
-              className="text-[12px] font-semibold text-[#596B45] hover:underline"
-            >
-              Reset All
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => onSelectCategory('Kerala Breakfast')}
+              onClick={() => onSelectCategory(categories[0]?.name || 'Kerala Breakfast')}
               className="text-[12px] font-semibold text-[#596B45] hover:underline"
             >
               Browse menu
@@ -199,6 +216,36 @@ export const MobileHomeStorefront: React.FC<MobileHomeStorefrontProps> = ({
         </div>
 
         <div className="flex items-start gap-3 overflow-x-auto pb-1 scrollbar-none">
+          <button
+            type="button"
+            onClick={() => onSelectCategory('All')}
+            className="flex flex-col items-center gap-1.5 shrink-0 w-16 text-center"
+          >
+            <div
+              className={`w-16 h-16 rounded-2xl overflow-hidden bg-[#EDE7DC] border p-1 transition-colors ${
+                selectedCategory === 'All'
+                  ? 'border-[#596B45] ring-2 ring-[#596B45]/25'
+                  : 'border-[#E2DBD0]'
+              }`}
+            >
+              <img
+                src="/images/menu/kerala-sadya-banana-leaf.webp"
+                alt="All Menu"
+                width={800}
+                height={600}
+                loading="lazy"
+                className="w-full h-full object-cover rounded-xl"
+              />
+            </div>
+            <span
+              className={`text-[11px] leading-tight truncate w-full ${
+                selectedCategory === 'All' ? 'font-bold text-[#596B45]' : 'font-medium text-[#20201E]'
+              }`}
+            >
+              All
+            </span>
+          </button>
+
           {categories.map((cat) => {
             const active = selectedCategory === cat.name;
             return (
@@ -233,26 +280,6 @@ export const MobileHomeStorefront: React.FC<MobileHomeStorefrontProps> = ({
             );
           })}
         </div>
-
-        {/* Category Pill Bar when browsing */}
-        {hasActiveFilter && (
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none">
-            {categoriesList.map((cat) => (
-              <button
-                key={cat}
-                type="button"
-                onClick={() => onSelectCategory(cat)}
-                className={`px-3 py-1.5 rounded-xl text-[12px] font-medium whitespace-nowrap transition-colors ${
-                  selectedCategory === cat
-                    ? 'bg-[#596B45] text-[#F7F4EE]'
-                    : 'bg-white border border-[#E2DBD0] text-[#77736D]'
-                }`}
-              >
-                {cat}
-              </button>
-            ))}
-          </div>
-        )}
       </section>
 
       {/* Filtered / Searched Menu Grid directly on Homepage */}

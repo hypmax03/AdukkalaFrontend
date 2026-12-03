@@ -36,6 +36,7 @@ const DEFAULT_NEW_DISH: Omit<MenuItem, 'id'> = {
   price: 220,
   category: 'Kerala Meals',
   image: '/images/menu/kozhikode-chicken-biryani.webp',
+  classification: 'Veg',
   isVeg: true,
   isAvailable: true,
   isBestseller: false,
@@ -176,7 +177,8 @@ export const OwnerDashboard: React.FC = () => {
       price: item.price,
       category: item.category,
       image: item.image,
-      isVeg: item.isVeg,
+      classification: item.classification || (item.isVeg ? 'Veg' : 'Non-Veg'),
+      isVeg: item.classification ? item.classification === 'Veg' : item.isVeg,
       isAvailable: item.isAvailable,
       isBestseller: Boolean(item.isBestseller),
       isChefSpecial: Boolean(item.isChefSpecial),
@@ -961,15 +963,20 @@ export const OwnerDashboard: React.FC = () => {
                             )}
                           </td>
                           <td data-label="Dietary" className="px-6 py-4">
-                            <span
-                              className={`text-[13px] font-semibold px-3 py-1 rounded-full ${
-                                item.isVeg
-                                  ? 'bg-[#596B45]/15 text-[#596B45]'
-                                  : 'bg-rose-100 text-rose-800'
-                              }`}
-                            >
-                              {item.isVeg ? 'Veg' : 'Non-Veg'}
-                            </span>
+                            {(() => {
+                              const cls = item.classification || (item.isVeg ? 'Veg' : 'Non-Veg');
+                              return (
+                                <span
+                                  className={`text-[13px] font-semibold px-3 py-1 rounded-full ${
+                                    cls === 'Veg'
+                                      ? 'bg-[#596B45]/15 text-[#596B45]'
+                                      : 'bg-rose-100 text-rose-800'
+                                  }`}
+                                >
+                                  {cls}
+                                </span>
+                              );
+                            })()}
                           </td>
                           <td data-label="Availability" className="px-6 py-4">
                             <button
@@ -1378,10 +1385,11 @@ export const OwnerDashboard: React.FC = () => {
                   aria-label="New user role"
                   value={newUserForm.role}
                   onChange={(e) =>
-                    setNewUserForm({ ...newUserForm, role: e.target.value as 'staff' | 'manager' })
+                    setNewUserForm({ ...newUserForm, role: e.target.value as 'customer' | 'staff' | 'manager' })
                   }
                   className="md:col-span-2 px-4 py-3 bg-[#F7F4EE] border border-[#E2DBD0] rounded-xl font-medium"
                 >
+                  <option value="customer">Customer</option>
                   <option value="staff">Staff</option>
                   <option value="manager">Manager</option>
                 </select>
@@ -1419,10 +1427,11 @@ export const OwnerDashboard: React.FC = () => {
                           aria-label={`Change role for ${u.name}`}
                           value={u.role}
                           onChange={(e) =>
-                            void updateStaffUserRole(u.id, e.target.value as 'staff' | 'manager')
+                            void updateStaffUserRole(u.id, e.target.value as 'customer' | 'staff' | 'manager')
                           }
                           className="px-3 py-2 rounded-xl border border-[#E2DBD0] bg-[#F7F4EE] text-[13px] font-medium"
                         >
+                          <option value="customer">Customer</option>
                           <option value="staff">Staff</option>
                           <option value="manager">Manager</option>
                         </select>
@@ -1844,46 +1853,61 @@ export const OwnerDashboard: React.FC = () => {
               </div>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
-              <label className="flex items-center gap-2.5 p-3 rounded-xl bg-white border border-[#E2DBD0] cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={dishForm.isVeg}
-                  onChange={(e) => setDishForm({ ...dishForm, isVeg: e.target.checked })}
-                  className="accent-[#596B45] w-4 h-4"
-                />
-                <span className="text-[14px] font-medium">Vegetarian</span>
-              </label>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
+              <div>
+                <label htmlFor="dish-classification" className="block font-semibold text-[#20201E] mb-2">
+                  Food Classification
+                </label>
+                <select
+                  id="dish-classification"
+                  required
+                  value={dishForm.classification || (dishForm.isVeg ? 'Veg' : 'Non-Veg')}
+                  onChange={(e) => {
+                    const cls = e.target.value as 'Veg' | 'Non-Veg';
+                    setDishForm({
+                      ...dishForm,
+                      classification: cls,
+                      isVeg: cls === 'Veg'
+                    });
+                  }}
+                  className="w-full px-4 py-3 bg-white border border-[#E2DBD0] rounded-xl font-medium text-[#20201E] focus:border-[#596B45] focus:outline-none"
+                >
+                  <option value="Veg">Veg</option>
+                  <option value="Non-Veg">Non-Veg</option>
+                </select>
+              </div>
 
-              <label className="flex items-center gap-2.5 p-3 rounded-xl bg-white border border-[#E2DBD0] cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={Boolean(dishForm.isBestseller)}
-                  onChange={(e) => setDishForm({ ...dishForm, isBestseller: e.target.checked })}
-                  className="accent-[#B69A63] w-4 h-4"
-                />
-                <span className="text-[14px] font-medium">Bestseller</span>
-              </label>
+              <div className="grid grid-cols-3 gap-2.5 items-end">
+                <label className="flex items-center gap-2 p-3 rounded-xl bg-white border border-[#E2DBD0] cursor-pointer h-[48px]">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(dishForm.isBestseller)}
+                    onChange={(e) => setDishForm({ ...dishForm, isBestseller: e.target.checked })}
+                    className="accent-[#B69A63] w-4 h-4"
+                  />
+                  <span className="text-[13px] font-medium truncate">Bestseller</span>
+                </label>
 
-              <label className="flex items-center gap-2.5 p-3 rounded-xl bg-white border border-[#E2DBD0] cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={Boolean(dishForm.isChefSpecial)}
-                  onChange={(e) => setDishForm({ ...dishForm, isChefSpecial: e.target.checked })}
-                  className="accent-[#493528] w-4 h-4"
-                />
-                <span className="text-[14px] font-medium">Chef&apos;s Pick</span>
-              </label>
+                <label className="flex items-center gap-2 p-3 rounded-xl bg-white border border-[#E2DBD0] cursor-pointer h-[48px]">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(dishForm.isChefSpecial)}
+                    onChange={(e) => setDishForm({ ...dishForm, isChefSpecial: e.target.checked })}
+                    className="accent-[#493528] w-4 h-4"
+                  />
+                  <span className="text-[13px] font-medium truncate">Chef&apos;s Pick</span>
+                </label>
 
-              <label className="flex items-center gap-2.5 p-3 rounded-xl bg-white border border-[#E2DBD0] cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={dishForm.isAvailable}
-                  onChange={(e) => setDishForm({ ...dishForm, isAvailable: e.target.checked })}
-                  className="accent-[#596B45] w-4 h-4"
-                />
-                <span className="text-[14px] font-medium">In Stock</span>
-              </label>
+                <label className="flex items-center gap-2 p-3 rounded-xl bg-white border border-[#E2DBD0] cursor-pointer h-[48px]">
+                  <input
+                    type="checkbox"
+                    checked={dishForm.isAvailable}
+                    onChange={(e) => setDishForm({ ...dishForm, isAvailable: e.target.checked })}
+                    className="accent-[#596B45] w-4 h-4"
+                  />
+                  <span className="text-[13px] font-medium truncate">In Stock</span>
+                </label>
+              </div>
             </div>
 
             <div className="flex justify-end gap-3 pt-3 border-t border-[#E2DBD0]">

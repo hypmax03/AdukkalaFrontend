@@ -25,6 +25,10 @@ export const SeoHead: React.FC = () => {
         title: 'Order Concierge — ADUKKALA | അടുക്കള',
         description: 'Track your live ADUKKALA table or delivery order, view order history, and manage your guest pass.'
       },
+      profile: {
+        title: 'My Profile — ADUKKALA | അടുക്കള',
+        description: 'View your personal ADUKKALA account details, role access, and order history.'
+      },
       waiter: {
         title: 'Service Station — ADUKKALA | അടുക്കള',
         description: 'Internal kitchen and floor service terminal for ADUKKALA.'
@@ -42,8 +46,8 @@ export const SeoHead: React.FC = () => {
         description: 'Brand and storefront configuration studio for ADUKKALA.'
       },
       login: {
-        title: 'Staff Login — ADUKKALA | അടുക്കള',
-        description: 'Authenticated login portal for ADUKKALA Admin, Manager, and Kitchen Staff.'
+        title: 'Login — ADUKKALA | അടുക്കള',
+        description: 'Authenticated login portal for ADUKKALA Customers, Staff, Managers, and Admins.'
       },
       unauthorized: {
         title: 'Unauthorized — ADUKKALA | അടുക്കള',

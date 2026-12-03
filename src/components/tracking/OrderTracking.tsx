@@ -27,6 +27,8 @@ export const OrderTracking: React.FC = () => {
   const {
     currentTable,
     orders,
+    myOrders,
+    authUser,
     activeOrderId,
     setActiveOrderId,
     menuItems,
@@ -47,8 +49,13 @@ export const OrderTracking: React.FC = () => {
   const [historyFilter, setHistoryFilter] = useState<'all' | 'active' | 'served' | 'rejected'>('all');
 
   const currentTableOrders = orders.filter((o) => o.tableNumber === currentTable);
+  const allVisibleOrders = authUser?.role === 'customer'
+    ? Array.from(
+        new Map([...myOrders, ...orders].map((o) => [o.id, o])).values()
+      ).sort((a, b) => b.createdAt - a.createdAt)
+    : orders;
   const order: Order | undefined =
-    orders.find((o) => o.id === activeOrderId) || currentTableOrders[0] || orders[0];
+    allVisibleOrders.find((o) => o.id === activeOrderId) || currentTableOrders[0] || allVisibleOrders[0];
 
   const [remainingSeconds, setRemainingSeconds] = useState<number>(0);
   const [isEditingModalOpen, setIsEditingModalOpen] = useState<boolean>(false);
@@ -150,7 +157,8 @@ export const OrderTracking: React.FC = () => {
     );
   };
 
-  const filteredHistory = orders.filter((o) => {
+  const historySource = authUser?.role === 'customer' ? myOrders : orders;
+  const filteredHistory = historySource.filter((o) => {
     if (historyFilter === 'active') return o.status !== 'served' && o.status !== 'rejected';
     if (historyFilter === 'served') return o.status === 'served';
     if (historyFilter === 'rejected') return o.status === 'rejected';

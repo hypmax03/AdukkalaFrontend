@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import type { CartItem, MenuItem, TableInfo, GuestProfile } from '../../types';
+import { formatTableLabel } from '../../utils/tableDisplay';
 import { ModalDialog } from '../common/ModalDialog';
 import { BrandLogo } from '../common/BrandLogo';
 import {
@@ -68,6 +69,7 @@ export const CartCheckoutDialog: React.FC<CartCheckoutDialogProps> = ({
   );
 
   const activeTableInfo = tables.find((t) => t.id === currentTable);
+  const tableLabel = formatTableLabel(currentTable);
   const totalCount = cart.reduce((sum, item) => sum + item.quantity, 0);
 
   const appendInstructionChip = (chip: string) => {
@@ -108,7 +110,7 @@ export const CartCheckoutDialog: React.FC<CartCheckoutDialogProps> = ({
             <BrandLogo tone="light" size="sm" />
             <div className="flex flex-wrap items-center gap-2.5 pt-1">
               <h1 id="table-order-title" className="font-display text-2xl sm:text-3xl font-medium">
-                Table {currentTable} Order
+                {tableLabel ? `${tableLabel} Order` : 'Your Table Order'}
               </h1>
               <span className="px-3 py-1 rounded-full bg-[#B69A63] text-[#20201E] text-[12px] sm:text-[13px] font-semibold">
                 {activeTableInfo ? activeTableInfo.section : 'Dine-In Kitchen Ticket'}
@@ -145,7 +147,7 @@ export const CartCheckoutDialog: React.FC<CartCheckoutDialogProps> = ({
                   Serving Directly To
                 </div>
                 <div className="text-[15px] sm:text-[17px] font-semibold text-[#20201E]">
-                  Table {currentTable} · No login required
+                  {tableLabel ? `${tableLabel} · No login required` : 'Select a table to place your order'}
                 </div>
               </div>
 
@@ -155,11 +157,12 @@ export const CartCheckoutDialog: React.FC<CartCheckoutDialogProps> = ({
                 onChange={(e) => onChangeTable(e.target.value)}
                 className="px-3.5 py-2 bg-[#F7F4EE] border border-[#E2DBD0] rounded-xl text-[14px] font-mono font-semibold text-[#20201E] focus:border-[#596B45] focus:outline-none"
               >
+                <option value="">Select Table...</option>
                 {tables
                   .filter((t) => t.isActive)
                   .map((t) => (
                     <option key={t.id} value={t.id}>
-                      Table {t.id} · {t.section}
+                      {formatTableLabel(t.id)} · {t.section}
                     </option>
                   ))}
               </select>
@@ -170,7 +173,7 @@ export const CartCheckoutDialog: React.FC<CartCheckoutDialogProps> = ({
                 <UtensilsCrossed className="w-11 h-11 text-[#B69A63] mx-auto opacity-75" />
                 <div className="font-display text-2xl text-[#20201E]">Your Table Order Is Empty</div>
                 <p className="text-[14px] text-[#77736D] max-w-sm mx-auto">
-                  Select dishes from our Kerala menu and tap <strong>Add to Order</strong> to send freshly cooked dishes straight to Table {currentTable}.
+                  Select dishes from our Kerala menu and tap <strong>Add to Order</strong> to send freshly cooked dishes straight to {tableLabel || 'your table'}.
                 </p>
                 <button
                   type="button"

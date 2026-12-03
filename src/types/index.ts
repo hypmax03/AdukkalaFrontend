@@ -1,14 +1,16 @@
 export type OrderStatus = 'pending' | 'accepted' | 'preparing' | 'ready' | 'served' | 'rejected';
 export type PaymentStatus = 'paid' | 'unpaid' | 'pending' | 'failed' | 'refunded';
 export type PaymentMethod = 'upi' | 'card' | 'cash' | 'counter';
-export type UserRole = 'admin' | 'manager' | 'staff';
+export type UserRole = 'customer' | 'admin' | 'manager' | 'staff';
 
 export interface AuthUser {
   id: string;
   name: string;
+  username?: string;
   email: string;
   role: UserRole;
   isActive?: boolean;
+  createdAt?: string;
 }
 
 export type KeralaCategoryName =
@@ -43,6 +45,8 @@ export interface RegionalCollection {
   regionTag: string;
 }
 
+export type FoodClassification = 'Veg' | 'Non-Veg';
+
 export interface MenuItem {
   id: string;
   slug?: string;
@@ -51,6 +55,7 @@ export interface MenuItem {
   description: string;
   category: string;
   price: number;
+  classification?: FoodClassification;
   isVeg: boolean;
   isAvailable: boolean;
   isChefSpecial?: boolean;
@@ -173,6 +178,7 @@ export interface GuestProfile {
 export type WorkspaceType =
   | 'landing'
   | 'tracking'
+  | 'profile'
   | 'waiter'
   | 'owner'
   | 'qr'
