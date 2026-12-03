@@ -10,9 +10,18 @@ export const HomepageHero: React.FC<HomepageHeroProps> = ({ onExploreMenu }) => 
   return (
     <section
       aria-label="ADUKKALA Kerala Restaurant Hero"
-      className="bg-[#F7F4EE] text-[#20201E] border-b border-[#E2DBD0]"
+      className="relative overflow-hidden bg-[#F7F4EE] text-[#20201E] border-b border-[#E2DBD0]"
     >
-      <div className="editorial-container py-9 sm:py-16 lg:py-24">
+      <img
+        src="/images/hero-mobile.jpg"
+        alt=""
+        aria-hidden="true"
+        width={571}
+        height={1024}
+        decoding="async"
+        className="md:hidden absolute inset-0 w-full h-full object-cover object-center pointer-events-none select-none"
+      />
+      <div className="relative z-10 editorial-container py-9 sm:py-16 lg:py-24">
         <div className="max-w-2xl mx-auto flex flex-col items-center text-center space-y-4 sm:space-y-6">
           <BrandLogo tone="dark" size="sm" align="center" />
 

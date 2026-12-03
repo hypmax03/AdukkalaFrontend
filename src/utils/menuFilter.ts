@@ -1,6 +1,72 @@
-import type { MenuItem } from '../types';
+import type { CategoryInfo, MenuItem } from '../types';
 
 export type DietaryFilterType = 'all' | 'veg' | 'non-veg' | 'bestseller' | 'special';
+
+export interface DisplayCategory {
+  value: string;
+  label: string;
+  bannerImage: string;
+}
+
+const CORE_DISPLAY_CATEGORIES: { dbName: string; label: string; defaultImage: string }[] = [
+  { dbName: 'Kerala Breakfast', label: 'Breakfast', defaultImage: '/images/menu/puttu-kadala-curry.webp' },
+  { dbName: 'Malabar Specials', label: 'Malabar', defaultImage: '/images/menu/kozhikode-chicken-biryani.webp' },
+  { dbName: 'Biriyani', label: 'Biriyani', defaultImage: '/images/menu/kozhikode-chicken-biryani.webp' },
+  { dbName: 'Starters', label: 'Starters', defaultImage: '/images/menu/chicken-cutlet.webp' },
+  { dbName: 'Grills', label: 'Grills', defaultImage: '/images/menu/karimeen-pollichathu.webp' },
+  { dbName: 'Main Course', label: 'Main Course', defaultImage: '/images/menu/kerala-sadya-banana-leaf.webp' },
+  { dbName: 'Beverages', label: 'Drinks', defaultImage: '/images/menu/sulaimani.webp' },
+  { dbName: 'Kerala Desserts', label: 'Desserts', defaultImage: '/images/menu/palada-pradhaman.webp' }
+];
+
+const CONSOLIDATED_LEGACY_CATEGORIES = new Set([
+  'kerala seafood',
+  'kerala meals',
+  'snacks & street food'
+]);
+
+export function buildDisplayCategories(
+  categories: CategoryInfo[],
+  menuItems: MenuItem[]
+): DisplayCategory[] {
+  const byLowerName = new Map<string, CategoryInfo>();
+  for (const c of categories) {
+    byLowerName.set(c.name.trim().toLowerCase(), c);
+  }
+
+  const result: DisplayCategory[] = [];
+  const usedLower = new Set<string>();
+
+  for (const core of CORE_DISPLAY_CATEGORIES) {
+    const lower = core.dbName.toLowerCase();
+    const matched = byLowerName.get(lower) || byLowerName.get(core.label.toLowerCase());
+    usedLower.add(lower);
+    usedLower.add(core.label.toLowerCase());
+    result.push({
+      value: matched ? matched.name : core.dbName,
+      label: core.label,
+      bannerImage: matched?.bannerImage || core.defaultImage
+    });
+  }
+
+  for (const c of categories) {
+    const lower = c.name.trim().toLowerCase();
+    if (!usedLower.has(lower) && !CONSOLIDATED_LEGACY_CATEGORIES.has(lower)) {
+      usedLower.add(lower);
+      result.push({ value: c.name, label: c.name, bannerImage: c.bannerImage });
+    }
+  }
+
+  for (const item of menuItems) {
+    const lower = item.category.trim().toLowerCase();
+    if (!usedLower.has(lower) && !CONSOLIDATED_LEGACY_CATEGORIES.has(lower)) {
+      usedLower.add(lower);
+      result.push({ value: item.category, label: item.category, bannerImage: item.image });
+    }
+  }
+
+  return result;
+}
 
 export function getItemClassification(item: Pick<MenuItem, 'classification' | 'isVeg'>): 'Veg' | 'Non-Veg' {
   if (item.classification === 'Veg' || item.classification === 'Non-Veg') {

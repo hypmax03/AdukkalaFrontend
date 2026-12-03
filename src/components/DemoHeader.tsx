@@ -15,7 +15,9 @@ import {
   ChevronDown,
   Home,
   Sliders,
-  LogOut
+  LogOut,
+  Search,
+  X
 } from 'lucide-react';
 
 export const DemoHeader: React.FC = () => {
@@ -34,14 +36,20 @@ export const DemoHeader: React.FC = () => {
     expireOrderTimer,
     resetDemoData,
     toastMessage,
-    getOrderRemainingSeconds
+    getOrderRemainingSeconds,
+    requestedSearchQuery,
+    setRequestedSearchQuery
   } = useDemo();
 
   const [tableMenuOpen, setTableMenuOpen] = useState(false);
   const [toolsMenuOpen, setToolsMenuOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(Boolean(requestedSearchQuery));
   const [, setTick] = useState(0);
   const tableMenuRef = useRef<HTMLDivElement>(null);
   const toolsMenuRef = useRef<HTMLDivElement>(null);
+  const desktopSearchInputRef = useRef<HTMLInputElement>(null);
+  const mobileSearchInputRef = useRef<HTMLInputElement>(null);
+  const hasScrolledForSearchRef = useRef(false);
 
   useEffect(() => {
     const interval = setInterval(() => setTick((t) => t + 1), 1000);
@@ -49,7 +57,48 @@ export const DemoHeader: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    if (!tableMenuOpen && !toolsMenuOpen) return;
+    if (!searchOpen) {
+      hasScrolledForSearchRef.current = false;
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      if (window.innerWidth >= 640) {
+        desktopSearchInputRef.current?.focus();
+      } else {
+        mobileSearchInputRef.current?.focus();
+      }
+    }, 60);
+    return () => window.clearTimeout(timer);
+  }, [searchOpen]);
+
+  const handleCloseSearch = () => {
+    setRequestedSearchQuery(null);
+    setSearchOpen(false);
+  };
+
+  const handleHeaderSearchChange = (value: string) => {
+    setRequestedSearchQuery(value ? value : null);
+    if (value.trim()) {
+      if (activeWorkspace !== 'landing') {
+        setActiveWorkspace('landing');
+      }
+      if (!hasScrolledForSearchRef.current) {
+        hasScrolledForSearchRef.current = true;
+        window.setTimeout(() => {
+          const isMobile = window.innerWidth < 768;
+          const target = document.getElementById(
+            isMobile ? 'home-menu-mobile' : 'home-menu-desktop'
+          );
+          target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 60);
+      }
+    } else {
+      hasScrolledForSearchRef.current = false;
+    }
+  };
+
+  useEffect(() => {
+    if (!tableMenuOpen && !toolsMenuOpen && !searchOpen) return;
     const handleClick = (e: MouseEvent) => {
       if (tableMenuRef.current && !tableMenuRef.current.contains(e.target as Node)) {
         setTableMenuOpen(false);
@@ -62,6 +111,10 @@ export const DemoHeader: React.FC = () => {
       if (e.key === 'Escape') {
         setTableMenuOpen(false);
         setToolsMenuOpen(false);
+        if (searchOpen) {
+          setRequestedSearchQuery(null);
+          setSearchOpen(false);
+        }
       }
     };
     document.addEventListener('mousedown', handleClick);
@@ -70,7 +123,7 @@ export const DemoHeader: React.FC = () => {
       document.removeEventListener('mousedown', handleClick);
       document.removeEventListener('keydown', handleKey);
     };
-  }, [tableMenuOpen, toolsMenuOpen]);
+  }, [tableMenuOpen, toolsMenuOpen, searchOpen, setRequestedSearchQuery]);
 
   const isOperationsUser = Boolean(
     authUser && ['admin', 'manager', 'staff'].includes(authUser.role)
@@ -222,6 +275,66 @@ export const DemoHeader: React.FC = () => {
 
             {/* Right Controls */}
             <div className="flex items-center gap-2 shrink-0">
+              {/* Mobile Search Trigger Icon (< 640px) */}
+              <button
+                type="button"
+                onClick={() => (searchOpen ? handleCloseSearch() : setSearchOpen(true))}
+                aria-expanded={searchOpen}
+                aria-label={searchOpen ? 'Close menu search' : 'Search menu'}
+                className={`sm:hidden p-2 rounded-xl border transition-colors ${
+                  searchOpen || requestedSearchQuery
+                    ? 'bg-[#596B45] border-[#596B45] text-[#F7F4EE]'
+                    : 'bg-white/[0.07] hover:bg-white/[0.14] border-white/15 text-[#F7F4EE]'
+                }`}
+              >
+                {searchOpen ? (
+                  <X className="w-4 h-4" />
+                ) : (
+                  <Search className="w-4 h-4 text-[#B69A63]" />
+                )}
+              </button>
+
+              {/* Tablet & Desktop Expandable Search (>= 640px) */}
+              <div
+                className={`hidden sm:flex items-center h-[38px] overflow-hidden rounded-xl border transition-all duration-200 ease-out ${
+                  searchOpen
+                    ? 'w-56 md:w-64 bg-white/[0.1] border-[#B69A63]/60 px-2.5 gap-2'
+                    : 'w-[38px] bg-white/[0.07] hover:bg-white/[0.14] border-white/15 justify-center'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => (searchOpen ? desktopSearchInputRef.current?.focus() : setSearchOpen(true))}
+                  aria-expanded={searchOpen}
+                  aria-label="Search menu"
+                  className="shrink-0 p-1.5 text-[#F7F4EE] flex items-center justify-center"
+                >
+                  <Search className="w-4 h-4 text-[#B69A63]" />
+                </button>
+
+                {searchOpen && (
+                  <>
+                    <input
+                      ref={desktopSearchInputRef}
+                      type="search"
+                      value={requestedSearchQuery || ''}
+                      onChange={(e) => handleHeaderSearchChange(e.target.value)}
+                      placeholder="Search dishes..."
+                      aria-label="Search Kerala dishes"
+                      className="w-full min-w-0 bg-transparent text-[13px] md:text-[14px] text-[#F7F4EE] placeholder:text-[#A9A39A] focus:outline-none"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleCloseSearch}
+                      aria-label="Clear and close search"
+                      className="shrink-0 p-1 rounded-lg text-[#D6D0C4] hover:text-[#F7F4EE] hover:bg-white/10 transition-colors"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </>
+                )}
+              </div>
+
               <div className="relative" ref={tableMenuRef}>
                 <button
                   type="button"
@@ -342,6 +455,43 @@ export const DemoHeader: React.FC = () => {
                   </button>
                 </>
               )}
+            </div>
+          </div>
+
+          {/* Mobile Expandable Search Row (< 640px) */}
+          <div
+            className={`sm:hidden overflow-hidden transition-all duration-200 ease-out ${
+              searchOpen ? 'max-h-20 opacity-100 pb-3' : 'max-h-0 opacity-0 pointer-events-none'
+            }`}
+          >
+            <div className="flex items-center gap-2 bg-white/[0.09] border border-[#B69A63]/50 rounded-xl px-3 py-2">
+              <Search className="w-4 h-4 text-[#B69A63] shrink-0" />
+              <input
+                ref={mobileSearchInputRef}
+                type="search"
+                value={requestedSearchQuery || ''}
+                onChange={(e) => handleHeaderSearchChange(e.target.value)}
+                placeholder="Search biryani, appam, sadya..."
+                aria-label="Search Kerala dishes"
+                className="w-full min-w-0 bg-transparent text-[14px] text-[#F7F4EE] placeholder:text-[#A9A39A] focus:outline-none"
+              />
+              {requestedSearchQuery && (
+                <button
+                  type="button"
+                  onClick={() => handleHeaderSearchChange('')}
+                  className="text-[12px] font-semibold text-[#B69A63] shrink-0 px-1"
+                >
+                  Clear
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleCloseSearch}
+                aria-label="Close search"
+                className="p-1 rounded-lg text-[#D6D0C4] hover:text-[#F7F4EE] shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
             </div>
           </div>
         </div>

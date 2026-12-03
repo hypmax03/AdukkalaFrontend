@@ -14,7 +14,11 @@ import { FoodDetailDialog } from '../menu/FoodDetailDialog';
 import { TableOrderDialog } from '../menu/CartCheckoutDialog';
 import { MyTableOrdersDialog } from '../menu/MyTableOrdersDialog';
 import { MenuDishCard } from '../menu/MenuDishCard';
-import { filterMenuItems, type DietaryFilterType } from '../../utils/menuFilter';
+import {
+  buildDisplayCategories,
+  filterMenuItems,
+  type DietaryFilterType
+} from '../../utils/menuFilter';
 import { formatTableLabel } from '../../utils/tableDisplay';
 import {
   ArrowRight,
@@ -25,8 +29,6 @@ import {
   Sparkles,
   ChefHat,
   UtensilsCrossed,
-  Search,
-  QrCode,
   ClipboardList,
   ChevronRight,
   ChevronDown,
@@ -118,27 +120,9 @@ export const RestaurantStorefront: React.FC<RestaurantStorefrontProps> = ({
 
   const activeConfig = config || websiteConfig;
 
-  const categoryEntries = useMemo(() => {
-    const seen = new Set<string>();
-    const list: { name: string; bannerImage: string }[] = [];
-    categoryObjects.forEach((c) => {
-      if (!seen.has(c.name)) {
-        seen.add(c.name);
-        list.push({ name: c.name, bannerImage: c.bannerImage });
-      }
-    });
-    menuItems.forEach((item) => {
-      if (!seen.has(item.category)) {
-        seen.add(item.category);
-        list.push({ name: item.category, bannerImage: item.image });
-      }
-    });
-    return list;
-  }, [categoryObjects, menuItems]);
-
-  const categoriesList = useMemo(
-    () => ['All', ...categoryEntries.map((c) => c.name)],
-    [categoryEntries]
+  const displayCategories = useMemo(
+    () => buildDisplayCategories(categoryObjects, menuItems),
+    [categoryObjects, menuItems]
   );
 
   const tableDisplayLabel = formatTableLabel(currentTable);
@@ -146,11 +130,6 @@ export const RestaurantStorefront: React.FC<RestaurantStorefrontProps> = ({
   const tableOrders = useMemo(
     () => (currentTable ? orders.filter((o) => o.tableNumber === currentTable) : []),
     [orders, currentTable]
-  );
-
-  const currentTableObj = useMemo(
-    () => (currentTable ? tables.find((t) => t.id === currentTable) || null : null),
-    [tables, currentTable]
   );
 
   const activeCollectionObj = useMemo(
@@ -205,11 +184,6 @@ export const RestaurantStorefront: React.FC<RestaurantStorefrontProps> = ({
     setRequestedCollection(colId);
     setExtraShownBySection({});
     if (colId) scrollToMenuArea();
-  };
-
-  const handleSearchChange = (q: string) => {
-    setRequestedSearchQuery(q ? q : null);
-    setExtraShownBySection({});
   };
 
   const handleResetFilters = () => {
@@ -417,7 +391,6 @@ export const RestaurantStorefront: React.FC<RestaurantStorefrontProps> = ({
 
       {/* Mobile Home Storefront Menu Discovery & Inline Ordering */}
       <MobileHomeStorefront
-        categoriesList={categoriesList}
         selectedCategory={selectedCategory}
         selectedCollectionTitle={activeCollectionObj?.title || null}
         dietaryFilter={dietaryFilter}
@@ -426,7 +399,6 @@ export const RestaurantStorefront: React.FC<RestaurantStorefrontProps> = ({
         hasActiveFilter={hasActiveFilter}
         batchSize={batchSize}
         extraShown={extraShownBySection['mobile-filtered'] || 0}
-        onSearchChange={handleSearchChange}
         onSelectCategory={handleSelectCategory}
         onSelectDietary={handleSelectDietary}
         onResetFilters={handleResetFilters}
@@ -434,8 +406,6 @@ export const RestaurantStorefront: React.FC<RestaurantStorefrontProps> = ({
         onShowLess={() => handleShowLess('mobile-filtered')}
         onOpenDetail={setDetailItem}
         onRateItem={setRatingTarget}
-        onOpenMyOrders={() => setMyOrdersModalOpen(true)}
-        tableOrderCount={tableOrders.length}
       />
 
       {/* Desktop & Tablet Editorial Storefront */}
@@ -508,154 +478,82 @@ export const RestaurantStorefront: React.FC<RestaurantStorefrontProps> = ({
         {/* 2. MENU BROWSER, SEARCH, FILTERS & POPULAR MALABAR DISHES */}
         <section id="home-menu-desktop" className="editorial-section bg-[#EDE7DC]/55 border-b border-[#E2DBD0] scroll-mt-24">
           <div className="editorial-container space-y-10">
-            {/* Integrated Dine-In Table & Menu Controls (Preserving Homepage Minimal Aesthetic) */}
+            {/* Integrated Dine-In Menu Controls (Preserving Homepage Minimal Aesthetic) */}
             <div className="bg-white rounded-2xl border border-[#E2DBD0] p-5 lg:p-6 space-y-5">
-              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-                <div className="flex items-center gap-3.5">
-                  <div className="w-11 h-11 rounded-xl bg-[#F7F4EE] border border-[#E2DBD0] text-[#596B45] flex items-center justify-center shrink-0">
-                    <QrCode className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <div className="text-[11px] uppercase tracking-[0.14em] text-[#596B45] font-semibold">
-                      Dine-In Table Menu · No Login Required
-                    </div>
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="font-display text-[20px] font-semibold text-[#20201E]">
-                        {tableDisplayLabel ? `Ordering for ${tableDisplayLabel}` : 'Select Your Dining Table'}
-                      </span>
-                      {currentTableObj && (
-                        <span className="text-[14px] text-[#77736D]">· {currentTableObj.section}</span>
-                      )}
-                      <select
-                        aria-label="Switch dining table"
-                        value={currentTable}
-                        onChange={(e) => setCurrentTable(e.target.value)}
-                        className="ml-1 px-2.5 py-1 rounded-lg bg-[#F7F4EE] border border-[#E2DBD0] text-[13px] font-mono font-semibold text-[#20201E] cursor-pointer focus:outline-none focus:border-[#596B45]"
-                      >
-                        <option value="">Select Table</option>
-                        {tables.map((t) => (
-                          <option key={t.id} value={t.id}>
-                            {formatTableLabel(t.id)}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
+              <div className="flex items-center justify-between gap-3">
+                <div className="text-[11px] uppercase tracking-[0.14em] text-[#596B45] font-semibold">
+                  ADUKKALA Dine-In Kitchen Menu
                 </div>
 
-                <div className="flex items-center gap-3 flex-1 lg:max-w-lg justify-end">
-                  <div className="relative flex-1">
-                    <Search className="w-4 h-4 text-[#77736D] absolute left-3.5 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="search"
-                      value={searchQuery}
-                      onChange={(e) => handleSearchChange(e.target.value)}
-                      placeholder="Search biryani, karimeen, appam, sadya..."
-                      aria-label="Search Kerala dishes"
-                      className="w-full pl-10 pr-16 py-2.5 bg-[#F7F4EE] border border-[#E2DBD0] rounded-xl text-[14px] text-[#20201E] placeholder:text-[#77736D] focus:outline-none focus:border-[#596B45]"
-                    />
-                    {searchQuery && (
-                      <button
-                        type="button"
-                        onClick={() => handleSearchChange('')}
-                        className="absolute right-3.5 top-1/2 -translate-y-1/2 text-[12px] font-semibold text-[#596B45]"
-                      >
-                        Clear
-                      </button>
-                    )}
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => setMyOrdersModalOpen(true)}
-                    className="px-4 py-2.5 rounded-xl bg-[#20201E] hover:bg-[#596B45] text-[#F7F4EE] text-[13px] font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0"
-                  >
-                    <ClipboardList className="w-4 h-4" />
-                    <span>
-                      What I Ordered{tableOrders.length > 0 ? ` (${tableOrders.length})` : ''}
-                    </span>
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => setMyOrdersModalOpen(true)}
+                  className="px-4 py-2.5 rounded-xl bg-[#20201E] hover:bg-[#596B45] text-[#F7F4EE] text-[13px] font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <ClipboardList className="w-4 h-4" />
+                  <span>
+                    What I Ordered{tableOrders.length > 0 ? ` (${tableOrders.length})` : ''}
+                  </span>
+                </button>
               </div>
 
-              {/* Veg / Non-Veg Filter above Food Categories */}
+              {/* Categories Heading (Left) + Veg / Non-Veg Filter (Right) on Same Row */}
               <div className="pt-4 border-t border-[#E2DBD0]/80 space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2DBD0]">
-                  <div
-                    role="tablist"
-                    aria-label="Filter menu by Veg or Non-Veg"
-                    className="flex items-center gap-6"
-                  >
-                    {(
-                      [
-                        { id: 'all', label: 'All' },
-                        { id: 'veg', label: 'Veg', isVeg: true },
-                        { id: 'non-veg', label: 'Non-Veg', isVeg: false }
-                      ] as { id: DietaryFilterType; label: string; isVeg?: boolean }[]
-                    ).map((opt) => {
-                      const active = dietaryFilter === opt.id;
-                      return (
-                        <button
-                          key={opt.id}
-                          type="button"
-                          role="tab"
-                          aria-selected={active}
-                          onClick={() => handleSelectDietary(opt.id)}
-                          className={`pb-2.5 -mb-px border-b-2 text-[14px] font-semibold inline-flex items-center gap-2 transition-colors ${
-                            active
-                              ? 'border-[#596B45] text-[#20201E]'
-                              : 'border-transparent text-[#77736D] hover:text-[#20201E]'
-                          }`}
-                        >
-                          {opt.isVeg !== undefined && <DietaryMark isVeg={opt.isVeg} />}
-                          <span>{opt.label}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
+                <div className="flex items-center justify-between gap-4 border-b border-[#E2DBD0] pb-2.5">
+                  <h2 className="font-display text-[20px] font-semibold text-[#20201E]">
+                    Categories
+                  </h2>
 
-                  {hasActiveFilter && (
+                  <div
+                    role="group"
+                    aria-label="Filter menu by Veg or Non-Veg"
+                    className="flex items-center gap-4"
+                  >
                     <button
                       type="button"
-                      onClick={handleResetFilters}
-                      className="pb-2.5 text-[13px] font-semibold text-[#596B45] hover:underline"
+                      aria-pressed={dietaryFilter === 'veg'}
+                      onClick={() =>
+                        handleSelectDietary(dietaryFilter === 'veg' ? 'all' : 'veg')
+                      }
+                      className={`text-[14px] font-semibold inline-flex items-center gap-1.5 pb-1 border-b-2 transition-colors ${
+                        dietaryFilter === 'veg'
+                          ? 'border-[#596B45] text-[#20201E]'
+                          : 'border-transparent text-[#77736D] hover:text-[#20201E]'
+                      }`}
                     >
-                      Reset Filters
+                      <DietaryMark isVeg={true} />
+                      <span>Veg</span>
                     </button>
-                  )}
+
+                    <span aria-hidden="true" className="h-4 w-px bg-[#E2DBD0]" />
+
+                    <button
+                      type="button"
+                      aria-pressed={dietaryFilter === 'non-veg'}
+                      onClick={() =>
+                        handleSelectDietary(dietaryFilter === 'non-veg' ? 'all' : 'non-veg')
+                      }
+                      className={`text-[14px] font-semibold inline-flex items-center gap-1.5 pb-1 border-b-2 transition-colors ${
+                        dietaryFilter === 'non-veg'
+                          ? 'border-[#596B45] text-[#20201E]'
+                          : 'border-transparent text-[#77736D] hover:text-[#20201E]'
+                      }`}
+                    >
+                      <DietaryMark isVeg={false} />
+                      <span>Non-Veg</span>
+                    </button>
+                  </div>
                 </div>
 
-                {/* Clean Category Cards (No pill-style toggles) */}
-                <div className="grid grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => handleSelectCategory('All')}
-                    className={`flex items-center gap-2.5 p-2 rounded-xl border text-left transition-colors ${
-                      selectedCategory === 'All' && !selectedCollection
-                        ? 'border-[#596B45] bg-[#596B45]/10 text-[#20201E]'
-                        : 'border-[#E2DBD0] bg-[#F7F4EE]/70 hover:bg-[#EDE7DC]/70 text-[#20201E]'
-                    }`}
-                  >
-                    <img
-                      src="/images/menu/kerala-sadya-banana-leaf.webp"
-                      alt="All Menu"
-                      width={800}
-                      height={600}
-                      loading="lazy"
-                      className="w-10 h-10 rounded-lg object-cover shrink-0 bg-[#EDE7DC]"
-                    />
-                    <span className="text-[13px] font-semibold leading-tight line-clamp-2">
-                      All Menu
-                    </span>
-                  </button>
-
-                  {categoryEntries.map((cat) => {
-                    const active = selectedCategory === cat.name && !selectedCollection;
+                {/* Food Categories Below Header (No pill-style toggles) */}
+                <div className="grid grid-cols-4 lg:grid-cols-8 gap-2.5">
+                  {displayCategories.map((cat) => {
+                    const active = selectedCategory === cat.value && !selectedCollection;
                     return (
                       <button
-                        key={cat.name}
+                        key={cat.value}
                         type="button"
-                        onClick={() => handleSelectCategory(active ? 'All' : cat.name)}
+                        onClick={() => handleSelectCategory(active ? 'All' : cat.value)}
                         className={`flex items-center gap-2.5 p-2 rounded-xl border text-left transition-colors ${
                           active
                             ? 'border-[#596B45] bg-[#596B45]/10 text-[#20201E]'
@@ -664,14 +562,14 @@ export const RestaurantStorefront: React.FC<RestaurantStorefrontProps> = ({
                       >
                         <img
                           src={cat.bannerImage}
-                          alt={cat.name}
+                          alt={cat.label}
                           width={800}
                           height={600}
                           loading="lazy"
-                          className="w-10 h-10 rounded-lg object-cover shrink-0 bg-[#EDE7DC]"
+                          className="w-9 h-9 rounded-lg object-cover shrink-0 bg-[#EDE7DC]"
                         />
-                        <span className="text-[13px] font-semibold leading-tight line-clamp-2">
-                          {cat.name}
+                        <span className="text-[13px] font-semibold leading-tight truncate">
+                          {cat.label}
                         </span>
                       </button>
                     );
