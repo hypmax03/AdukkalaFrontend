@@ -1,7 +1,30 @@
 export type OrderStatus = 'pending' | 'accepted' | 'preparing' | 'ready' | 'served' | 'rejected';
-export type PaymentStatus = 'paid' | 'unpaid' | 'pending' | 'failed' | 'refunded';
-export type PaymentMethod = 'upi' | 'card' | 'cash' | 'counter';
+export type PaymentStatus =
+  | 'PENDING'
+  | 'PAID'
+  | 'FAILED'
+  | 'REFUNDED'
+  | 'paid'
+  | 'unpaid'
+  | 'pending'
+  | 'failed'
+  | 'refunded';
+export type PaymentMethod = 'PAY_AT_COUNTER' | 'RAZORPAY' | 'upi' | 'card' | 'cash' | 'counter';
 export type UserRole = 'customer' | 'admin' | 'manager' | 'staff';
+
+export interface NotificationPopupAction {
+  label: string;
+  onClick: () => void;
+}
+
+export interface NotificationPopup {
+  title: string;
+  message: string;
+  subtext?: string;
+  tone?: 'success' | 'info' | 'warning' | 'error';
+  primaryAction?: NotificationPopupAction;
+  secondaryLabel?: string;
+}
 
 export interface AuthUser {
   id: string;
@@ -127,6 +150,9 @@ export interface Order {
   paymentStatus: PaymentStatus;
   paymentMethod: PaymentMethod;
   transactionRef?: string;
+  razorpayOrderId?: string;
+  razorpayPaymentId?: string;
+  paymentVerifiedAt?: number;
   customerName?: string;
   customerPhone?: string;
   specialInstructions?: string;

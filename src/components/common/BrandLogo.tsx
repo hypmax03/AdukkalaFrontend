@@ -8,7 +8,7 @@ interface BrandLogoProps {
 }
 
 /**
- * Official text-based ADUKKALA | അടുക്കള brand mark used consistently across all views.
+ * Official അടുക്കള brand mark used consistently across all views.
  */
 export const BrandLogo: React.FC<BrandLogoProps> = ({
   tone = 'light',
@@ -18,23 +18,19 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
 }) => {
   const logoSrc =
     tone === 'light' ? '/images/adukkala-logo-light.webp' : '/images/adukkala-logo-dark.webp';
-  const englishColor = tone === 'light' ? 'text-[#B69A63]' : 'text-[#493528]';
   const taglineColor = tone === 'light' ? 'text-[#D6D0C4]' : 'text-[#77736D]';
 
   const sizes = {
     sm: {
-      img: 'h-7 sm:h-9 w-auto',
-      en: 'text-[10px] sm:text-[11px] tracking-[0.24em]',
+      img: 'h-8 sm:h-10 w-auto',
       tag: 'text-[11px] sm:text-[12px]'
     },
     md: {
-      img: 'h-9 sm:h-12 w-auto',
-      en: 'text-[11px] sm:text-[13px] tracking-[0.24em]',
+      img: 'h-10 sm:h-13 w-auto',
       tag: 'text-[12px] sm:text-[13px]'
     },
     lg: {
       img: 'h-12 sm:h-18 w-auto',
-      en: 'text-[12px] sm:text-[15px] tracking-[0.26em]',
       tag: 'text-[12px] sm:text-[14px]'
     }
   }[size];
@@ -47,14 +43,11 @@ export const BrandLogo: React.FC<BrandLogoProps> = ({
     >
       <img
         src={logoSrc}
-        alt="അടുക്കള — ADUKKALA"
+        alt="അടുക്കള"
         width={608}
         height={271}
         className={`${sizes.img} object-contain select-none`}
       />
-      <span className={`font-display font-semibold uppercase mt-1 ${sizes.en} ${englishColor}`}>
-        ADUKKALA
-      </span>
       {showTagline && (
         <span className={`mt-1.5 font-sans ${sizes.tag} ${taglineColor}`}>
           The Heart of Kerala Flavours.

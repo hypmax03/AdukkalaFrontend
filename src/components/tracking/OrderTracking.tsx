@@ -3,6 +3,15 @@ import { useDemo } from '../../context/DemoContext';
 import type { Order, MenuItem } from '../../types';
 import { ModalDialog } from '../common/ModalDialog';
 import { BrandLogo } from '../common/BrandLogo';
+import { openRazorpayModal } from '../../utils/razorpayCheckout';
+import {
+  formatPaymentMethodLabel,
+  formatPaymentStatusLabel,
+  getPaymentStatusToneClass,
+  isOnlinePaymentMethod,
+  isPaymentFailed,
+  isPaymentPaid
+} from '../../utils/paymentDisplay';
 import {
   Clock,
   CheckCircle2,
@@ -11,16 +20,14 @@ import {
   XCircle,
   Plus,
   Minus,
-  CreditCard,
   Bell,
-  RotateCcw,
   ShieldAlert,
-  Zap,
   Receipt,
   User,
   LogOut,
   History,
-  UtensilsCrossed
+  UtensilsCrossed,
+  CreditCard
 } from 'lucide-react';
 
 export const OrderTracking: React.FC = () => {
@@ -34,14 +41,16 @@ export const OrderTracking: React.FC = () => {
     menuItems,
     updateExistingOrder,
     cancelOrder,
-    expireOrderTimer,
-    resetOrderTimer,
+    initiateRazorpayPayment,
+    verifyRazorpayPayment,
+    recordRazorpayFailure,
+    switchOrderToCounter,
     getOrderRemainingSeconds,
-    updatePaymentStatus,
     guestProfile,
     updateGuestProfile,
     signOutGuest,
     showToast,
+    showNotificationPopup,
     setActiveWorkspace
   } = useDemo();
 
@@ -63,7 +72,7 @@ export const OrderTracking: React.FC = () => {
     { menuItemId: string; name: string; price: number; quantity: number; isVeg: boolean }[]
   >([]);
   const [editingNotes, setEditingNotes] = useState<string>('');
-  const [paymentModalOpen, setPaymentModalOpen] = useState<boolean>(false);
+  const [isRetryingPayment, setIsRetryingPayment] = useState<boolean>(false);
 
   const [authMode, setAuthMode] = useState<'signin' | 'register'>('register');
   const [profileForm, setProfileForm] = useState({
@@ -79,17 +88,93 @@ export const OrderTracking: React.FC = () => {
     if (!order) return;
 
     const updateTimer = () => {
-      const remaining = getOrderRemainingSeconds(order);
-      setRemainingSeconds(remaining);
-      if (remaining === 0 && !order.editingLocked) {
-        expireOrderTimer(order.id);
-      }
+      setRemainingSeconds(getOrderRemainingSeconds(order));
     };
 
     updateTimer();
     const interval = setInterval(updateTimer, 1000);
     return () => clearInterval(interval);
-  }, [order, getOrderRemainingSeconds, expireOrderTimer]);
+  }, [order, getOrderRemainingSeconds]);
+
+  const handleRetryOnlinePayment = async (targetOrder: Order) => {
+    if (isRetryingPayment || isPaymentPaid(targetOrder.paymentStatus)) return;
+    setIsRetryingPayment(true);
+    const init = await initiateRazorpayPayment(targetOrder.id, targetOrder.publicToken);
+    if (!init.ok || !init.razorpayOrderId || !init.keyId) {
+      setIsRetryingPayment(false);
+      showNotificationPopup({
+        title: "Payment wasn't completed.",
+        message: init.error || 'Please try again.',
+        subtext: `Order #${targetOrder.id} · Table ${targetOrder.tableNumber}`,
+        tone: 'error'
+      });
+      return;
+    }
+
+    try {
+      await openRazorpayModal({
+        keyId: init.keyId,
+        razorpayOrderId: init.razorpayOrderId,
+        amount: init.amount || Math.round(targetOrder.total * 100),
+        currency: init.currency || 'INR',
+        orderNumber: targetOrder.id,
+        tableNumber: targetOrder.tableNumber,
+        customerName: targetOrder.customerName,
+        onSuccess: async (rpPayload) => {
+          const verified = await verifyRazorpayPayment(targetOrder.id, {
+            token: targetOrder.publicToken,
+            ...rpPayload
+          });
+          setIsRetryingPayment(false);
+          if (verified.ok) {
+            showNotificationPopup({
+              title: 'Payment completed.',
+              message: 'Your order has been received.',
+              subtext: `Order #${targetOrder.id} · Table ${targetOrder.tableNumber}`,
+              tone: 'success'
+            });
+          } else {
+            showNotificationPopup({
+              title: "Payment wasn't completed.",
+              message: 'Please try again.',
+              subtext: `Order #${targetOrder.id} · Table ${targetOrder.tableNumber}`,
+              tone: 'error'
+            });
+          }
+        },
+        onFailure: async (reason) => {
+          await recordRazorpayFailure(targetOrder.id, targetOrder.publicToken, reason);
+          setIsRetryingPayment(false);
+          showNotificationPopup({
+            title: "Payment wasn't completed.",
+            message: 'Please try again.',
+            subtext: `Order #${targetOrder.id} · Table ${targetOrder.tableNumber}`,
+            tone: 'error'
+          });
+        },
+        onDismiss: async () => {
+          await recordRazorpayFailure(targetOrder.id, targetOrder.publicToken, 'cancelled');
+          setIsRetryingPayment(false);
+          showNotificationPopup({
+            title: "Payment wasn't completed.",
+            message: 'Please try again.',
+            subtext: `Order #${targetOrder.id} · Table ${targetOrder.tableNumber}`,
+            tone: 'warning'
+          });
+        }
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to start Razorpay Checkout.';
+      await recordRazorpayFailure(targetOrder.id, targetOrder.publicToken, msg);
+      setIsRetryingPayment(false);
+      showNotificationPopup({
+        title: "Payment wasn't completed.",
+        message: 'Please try again.',
+        subtext: `Order #${targetOrder.id} · Table ${targetOrder.tableNumber}`,
+        tone: 'error'
+      });
+    }
+  };
 
   const handleOpenEdit = () => {
     if (!order) return;
@@ -197,7 +282,7 @@ export const OrderTracking: React.FC = () => {
         <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6 border-b border-[#E2DBD0] pb-8">
           <div className="space-y-3">
             <BrandLogo size="sm" tone="dark" />
-            <div className="type-eyebrow text-[#596B45]">ADUKKALA Guest Concierge</div>
+            <div className="type-eyebrow text-[#596B45]">Guest Concierge</div>
             <h1 className="type-section text-[#20201E]">
               {activeTab === 'track'
                 ? 'Live Order & Confirmation'
@@ -433,28 +518,6 @@ export const OrderTracking: React.FC = () => {
                           </div>
                         )}
                       </div>
-
-                      <div className="ml-auto">
-                        {!isExpired ? (
-                          <button
-                            type="button"
-                            onClick={() => expireOrderTimer(order.id)}
-                            className="px-4 py-2.5 rounded-xl bg-[#B69A63]/15 hover:bg-[#B69A63]/25 text-[#E8D7B4] border border-[#B69A63]/35 text-[14px] font-medium flex items-center gap-2 transition-colors"
-                          >
-                            <Zap className="w-4 h-4 text-[#B69A63]" />
-                            <span>Simulate Expiration</span>
-                          </button>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => resetOrderTimer(order.id)}
-                            className="px-4 py-2.5 rounded-xl bg-white hover:bg-[#F7F4EE] text-[#20201E] border border-[#E2DBD0] text-[14px] font-medium flex items-center gap-2 transition-colors"
-                          >
-                            <RotateCcw className="w-4 h-4" />
-                            <span>Reset 2m Timer</span>
-                          </button>
-                        )}
-                      </div>
                     </div>
                   </div>
                 )}
@@ -583,43 +646,83 @@ export const OrderTracking: React.FC = () => {
 
                 {/* Payment Status & Call Waiter */}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                  <div className="bg-white editorial-card flex flex-col justify-between gap-5">
-                    <div className="flex items-start justify-between gap-4">
-                      <div className="space-y-2">
+                  <div className="bg-white editorial-card flex flex-col justify-between gap-4">
+                    <div className="space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="type-eyebrow text-[#77736D]">Payment Status</div>
-                        <div className="flex items-center gap-2.5">
-                          <span
-                            className={`text-[13px] font-semibold px-3 py-1 rounded-full uppercase ${order.paymentStatus === 'paid'
-                              ? 'bg-[#596B45]/15 text-[#596B45]'
-                              : order.paymentStatus === 'failed'
-                                ? 'bg-rose-100 text-rose-800'
-                                : order.paymentStatus === 'refunded'
-                                  ? 'bg-purple-100 text-purple-800'
-                                  : 'bg-amber-100 text-amber-800'
-                              }`}
-                          >
-                            ● {order.paymentStatus}
-                          </span>
-                          <span className="text-[15px] text-[#77736D]">
-                            {order.paymentMethod?.toUpperCase() || 'COUNTER'}
-                          </span>
-                        </div>
-                        {order.transactionRef && (
-                          <div className="text-[14px] font-mono text-[#77736D]">
-                            Ref: {order.transactionRef}
-                          </div>
-                        )}
+                        <span
+                          className={`text-[13px] font-semibold px-3 py-1 rounded-full border uppercase ${getPaymentStatusToneClass(
+                            order.paymentStatus
+                          )}`}
+                        >
+                          ● {formatPaymentStatusLabel(order.paymentStatus)}
+                        </span>
                       </div>
 
-                      <button
-                        type="button"
-                        onClick={() => setPaymentModalOpen(true)}
-                        className="btn-editorial-dark shrink-0"
-                      >
-                        <CreditCard className="w-4 h-4 text-[#B69A63]" />
-                        <span>Settle</span>
-                      </button>
+                      <div className="text-[15px] font-medium text-[#20201E]">
+                        {formatPaymentMethodLabel(order.paymentMethod)}
+                      </div>
+
+                      {isPaymentPaid(order.paymentStatus) ? (
+                        <p className="text-[14px] text-[#596B45] font-medium">
+                          Payment completed. Your order has been received.
+                        </p>
+                      ) : isOnlinePaymentMethod(order.paymentMethod) ? (
+                        <p className="text-[14px] text-[#77736D]">
+                          {isPaymentFailed(order.paymentStatus)
+                            ? "Payment wasn't completed. Please try again or pay at the counter."
+                            : 'Complete your online payment via Razorpay or switch to Pay at Counter.'}
+                        </p>
+                      ) : (
+                        <p className="text-[14px] text-[#493528] font-medium">
+                          Please pay at the counter.
+                        </p>
+                      )}
+
+                      {(order.razorpayPaymentId || order.transactionRef) && (
+                        <div className="text-[13px] font-mono text-[#77736D]">
+                          Ref: {order.razorpayPaymentId || order.transactionRef}
+                        </div>
+                      )}
                     </div>
+
+                    {!isPaymentPaid(order.paymentStatus) && order.status !== 'rejected' && (
+                      <div className="flex flex-wrap items-center gap-2.5 pt-1">
+                        {isOnlinePaymentMethod(order.paymentMethod) && (
+                          <>
+                            <button
+                              type="button"
+                              disabled={isRetryingPayment}
+                              onClick={() => void handleRetryOnlinePayment(order)}
+                              className="btn-editorial-primary disabled:opacity-50"
+                            >
+                              <CreditCard className="w-4 h-4" />
+                              <span>
+                                {isRetryingPayment ? 'Opening Payment...' : 'Retry Payment'}
+                              </span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isRetryingPayment}
+                              onClick={async () => {
+                                const res = await switchOrderToCounter(order.id, order.publicToken);
+                                if (res.ok) {
+                                  showNotificationPopup({
+                                    title: 'Order placed successfully.',
+                                    message: 'Please pay at the counter.',
+                                    subtext: `Order #${order.id} · Table ${order.tableNumber}`,
+                                    tone: 'info'
+                                  });
+                                }
+                              }}
+                              className="btn-editorial-secondary"
+                            >
+                              Pay at Counter
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    )}
                   </div>
 
                   <div className="bg-white editorial-card flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -789,7 +892,7 @@ export const OrderTracking: React.FC = () => {
                           ₹{item.total.toFixed(2)}
                         </div>
                         <div className="text-[13px] uppercase text-[#77736D]">
-                          {item.paymentStatus}
+                          {formatPaymentStatusLabel(item.paymentStatus)}
                         </div>
                       </div>
 
@@ -1152,7 +1255,7 @@ export const OrderTracking: React.FC = () => {
                 />
               </div>
 
-              {order.paymentStatus === 'paid' && (
+              {isPaymentPaid(order.paymentStatus) && (
                 <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 flex items-start gap-3">
                   <AlertCircle className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
                   <div>
@@ -1173,108 +1276,6 @@ export const OrderTracking: React.FC = () => {
               <button type="button" onClick={handleSaveEdits} className="btn-editorial-primary">
                 Confirm &amp; Update Ticket
               </button>
-            </div>
-          </div>
-        </ModalDialog>
-      )}
-
-      {/* MODAL: Payment Simulator */}
-      {order && (
-        <ModalDialog
-          open={paymentModalOpen}
-          onClose={() => setPaymentModalOpen(false)}
-          labelledBy="payment-sim-title"
-          maxWidthClass="max-w-lg"
-        >
-          <div className="bg-white rounded-2xl border border-[#E2DBD0] shadow-2xl overflow-hidden">
-            <div className="p-6 sm:p-7 bg-[#171715] text-[#F7F4EE] flex items-center justify-between">
-              <div>
-                <h1 id="payment-sim-title" className="font-display text-3xl font-medium">
-                  Payment Settlement
-                </h1>
-                <p className="text-[15px] text-[#A9A39A] mt-0.5">
-                  Simulated gateway for Order #{order.id}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setPaymentModalOpen(false)}
-                aria-label="Close payment dialog"
-                className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center"
-              >
-                <XCircle className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="p-6 sm:p-7 space-y-5 text-[15px]">
-              <div className="p-5 rounded-xl bg-[#F7F4EE] border border-[#E2DBD0] flex justify-between items-center">
-                <span className="text-[#77736D]">Table {order.tableNumber} Amount</span>
-                <span className="text-[22px] font-mono font-semibold text-[#20201E]">
-                  ₹{order.total.toFixed(2)}
-                </span>
-              </div>
-
-              <div className="space-y-3">
-                <button
-                  type="button"
-                  onClick={() => {
-                    updatePaymentStatus(order.id, 'paid', 'upi');
-                    setPaymentModalOpen(false);
-                  }}
-                  className="w-full p-4 rounded-xl border border-[#596B45]/40 bg-[#596B45]/10 hover:bg-[#596B45]/15 text-left flex items-center justify-between"
-                >
-                  <div>
-                    <div className="font-semibold text-[#20201E]">Pay via Instant UPI (Simulated)</div>
-                    <div className="text-[14px] text-[#77736D]">GPay, PhonePe, Paytm QR</div>
-                  </div>
-                  <CheckCircle2 className="w-5 h-5 text-[#596B45]" />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    updatePaymentStatus(order.id, 'paid', 'card');
-                    setPaymentModalOpen(false);
-                  }}
-                  className="w-full p-4 rounded-xl border border-[#E2DBD0] bg-[#F7F4EE] hover:bg-[#EDE7DC] text-left flex items-center justify-between"
-                >
-                  <div>
-                    <div className="font-semibold text-[#20201E]">Card Terminal Payment (Simulated)</div>
-                    <div className="text-[14px] text-[#77736D]">Contactless Visa / Mastercard</div>
-                  </div>
-                  <CreditCard className="w-5 h-5 text-[#20201E]" />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    updatePaymentStatus(order.id, 'failed');
-                    setPaymentModalOpen(false);
-                  }}
-                  className="w-full p-4 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-left flex items-center justify-between"
-                >
-                  <div>
-                    <div className="font-semibold text-rose-900">Simulate Payment Failure</div>
-                    <div className="text-[14px] text-rose-700">Gateway timeout / decline</div>
-                  </div>
-                  <AlertCircle className="w-5 h-5 text-rose-700" />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    updatePaymentStatus(order.id, 'refunded');
-                    setPaymentModalOpen(false);
-                  }}
-                  className="w-full p-4 rounded-xl border border-purple-200 bg-purple-50 hover:bg-purple-100 text-left flex items-center justify-between"
-                >
-                  <div>
-                    <div className="font-semibold text-purple-900">Simulate Refund Issued</div>
-                    <div className="text-[14px] text-purple-700">Return funds to guest account</div>
-                  </div>
-                  <RotateCcw className="w-5 h-5 text-purple-700" />
-                </button>
-              </div>
             </div>
           </div>
         </ModalDialog>

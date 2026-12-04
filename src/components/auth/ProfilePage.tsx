@@ -1,6 +1,7 @@
 import React, { useEffect } from 'react';
 import { useDemo } from '../../context/DemoContext';
 import { BrandLogo } from '../common/BrandLogo';
+import { formatPaymentStatusLabel } from '../../utils/paymentDisplay';
 import type { OrderStatus } from '../../types';
 import {
   User,
@@ -259,7 +260,7 @@ export const ProfilePage: React.FC = () => {
                               ₹{ord.total.toFixed(2)}
                             </div>
                             <div className="text-[12px] uppercase text-[#77736D]">
-                              {ord.paymentStatus}
+                              {formatPaymentStatusLabel(ord.paymentStatus)}
                             </div>
                           </div>
                           <button

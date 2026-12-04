@@ -1,7 +1,8 @@
 import React, { useMemo, useState, useEffect, useRef } from 'react';
 import { useDemo } from '../../context/DemoContext';
-import type { WebsiteConfig, MenuItem } from '../../types';
+import type { WebsiteConfig, MenuItem, Order } from '../../types';
 import { REGIONAL_COLLECTIONS } from '../../data/initialData';
+import { openRazorpayModal } from '../../utils/razorpayCheckout';
 import confetti from 'canvas-confetti';
 import { Reveal } from '../common/Reveal';
 import { BrandLogo } from '../common/BrandLogo';
@@ -37,7 +38,8 @@ import {
 } from 'lucide-react';
 
 function getResponsiveBatchSize(): number {
-  if (typeof window === 'undefined') return 8;
+  if (typeof window === 'undefined') return 10;
+  if (window.innerWidth >= 1280) return 10;
   if (window.innerWidth >= 1024) return 8;
   if (window.innerWidth >= 768) return 6;
   return 4;
@@ -46,11 +48,13 @@ function getResponsiveBatchSize(): number {
 interface RestaurantStorefrontProps {
   config?: WebsiteConfig;
   showPlatformPortalStrip?: boolean;
+  simplifiedDesktop?: boolean;
 }
 
 export const RestaurantStorefront: React.FC<RestaurantStorefrontProps> = ({
   config,
-  showPlatformPortalStrip = true
+  showPlatformPortalStrip = true,
+  simplifiedDesktop = false
 }) => {
   const {
     websiteConfig,
@@ -66,6 +70,12 @@ export const RestaurantStorefront: React.FC<RestaurantStorefrontProps> = ({
     cartTax,
     cartGrandTotal,
     placeOrder,
+    initiateRazorpayPayment,
+    verifyRazorpayPayment,
+    recordRazorpayFailure,
+    switchOrderToCounter,
+    clearCart,
+    showNotificationPopup,
     setActiveOrderId,
     guestProfile,
     myRatings,
@@ -101,11 +111,14 @@ export const RestaurantStorefront: React.FC<RestaurantStorefrontProps> = ({
     const syncBatch = () => setBatchSize(getResponsiveBatchSize());
     const mqTablet = window.matchMedia('(min-width: 768px)');
     const mqDesktop = window.matchMedia('(min-width: 1024px)');
+    const mqLargeDesktop = window.matchMedia('(min-width: 1280px)');
     mqTablet.addEventListener('change', syncBatch);
     mqDesktop.addEventListener('change', syncBatch);
+    mqLargeDesktop.addEventListener('change', syncBatch);
     return () => {
       mqTablet.removeEventListener('change', syncBatch);
       mqDesktop.removeEventListener('change', syncBatch);
+      mqLargeDesktop.removeEventListener('change', syncBatch);
     };
   }, []);
 
@@ -220,13 +233,121 @@ export const RestaurantStorefront: React.FC<RestaurantStorefrontProps> = ({
     }
   };
 
+  const launchRazorpayForOrder = async (savedOrder: Order): Promise<{ ok: boolean; error?: string }> => {
+    const init = await initiateRazorpayPayment(savedOrder.id, savedOrder.publicToken);
+    if (!init.ok || !init.razorpayOrderId || !init.keyId) {
+      return { ok: false, error: init.error || 'Unable to start online payment.' };
+    }
+
+    const orderForCheckout = init.order || savedOrder;
+    clearCart();
+    setOrderModalOpen(false);
+    setActiveOrderId(orderForCheckout.id);
+    setActiveWorkspace('tracking');
+
+    try {
+      await openRazorpayModal({
+        keyId: init.keyId,
+        razorpayOrderId: init.razorpayOrderId,
+        amount: init.amount || Math.round(orderForCheckout.total * 100),
+        currency: init.currency || 'INR',
+        orderNumber: orderForCheckout.id,
+        tableNumber: orderForCheckout.tableNumber,
+        customerName: orderForCheckout.customerName,
+        onSuccess: async (rpPayload) => {
+          const verified = await verifyRazorpayPayment(orderForCheckout.id, {
+            token: orderForCheckout.publicToken,
+            ...rpPayload
+          });
+          if (verified.ok) {
+            try {
+              confetti({
+                particleCount: 70,
+                spread: 55,
+                origin: { y: 0.65 }
+              });
+            } catch {
+              // confetti fallback
+            }
+            showNotificationPopup({
+              title: 'Payment completed.',
+              message: 'Your order has been received.',
+              subtext: `Order #${orderForCheckout.id} · Table ${orderForCheckout.tableNumber}`,
+              tone: 'success'
+            });
+          } else {
+            showNotificationPopup({
+              title: "Payment wasn't completed.",
+              message: 'Please try again.',
+              subtext: `Order #${orderForCheckout.id} · Table ${orderForCheckout.tableNumber}`,
+              tone: 'error',
+              primaryAction: {
+                label: 'Retry Payment',
+                onClick: () => void launchRazorpayForOrder(orderForCheckout)
+              },
+              secondaryLabel: 'Close'
+            });
+          }
+        },
+        onFailure: async (reason) => {
+          await recordRazorpayFailure(orderForCheckout.id, orderForCheckout.publicToken, reason);
+          showNotificationPopup({
+            title: "Payment wasn't completed.",
+            message: 'Please try again.',
+            subtext: `Order #${orderForCheckout.id} · Table ${orderForCheckout.tableNumber}`,
+            tone: 'error',
+            primaryAction: {
+              label: 'Retry Payment',
+              onClick: () => void launchRazorpayForOrder(orderForCheckout)
+            },
+            secondaryLabel: 'Close'
+          });
+        },
+        onDismiss: async () => {
+          await recordRazorpayFailure(
+            orderForCheckout.id,
+            orderForCheckout.publicToken,
+            'cancelled'
+          );
+          showNotificationPopup({
+            title: "Payment wasn't completed.",
+            message: 'Please try again.',
+            subtext: `Order #${orderForCheckout.id} · Table ${orderForCheckout.tableNumber}`,
+            tone: 'warning',
+            primaryAction: {
+              label: 'Retry Payment',
+              onClick: () => void launchRazorpayForOrder(orderForCheckout)
+            },
+            secondaryLabel: 'Close'
+          });
+        }
+      });
+      return { ok: true };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to open Razorpay Checkout.';
+      await recordRazorpayFailure(orderForCheckout.id, orderForCheckout.publicToken, msg);
+      showNotificationPopup({
+        title: "Payment wasn't completed.",
+        message: 'Please try again.',
+        subtext: `Order #${orderForCheckout.id} · Table ${orderForCheckout.tableNumber}`,
+        tone: 'error',
+        primaryAction: {
+          label: 'Retry Payment',
+          onClick: () => void launchRazorpayForOrder(orderForCheckout)
+        },
+        secondaryLabel: 'Close'
+      });
+      return { ok: false, error: msg };
+    }
+  };
+
   const handleOrderSubmit = async (payload: {
-    paymentPreference: 'online' | 'restaurant';
+    paymentMethod: 'PAY_AT_COUNTER' | 'RAZORPAY';
     orderType?: 'dine-in';
     tableNumber?: string;
     specialInstructions?: string;
     idempotencyKey?: string;
-  }): Promise<{ ok: boolean; error?: string }> => {
+  }): Promise<{ ok: boolean; error?: string; pendingOrderId?: string; pendingOrderToken?: string }> => {
     if (cart.length === 0) {
       return { ok: false, error: 'Please select at least one dish.' };
     }
@@ -234,21 +355,67 @@ export const RestaurantStorefront: React.FC<RestaurantStorefrontProps> = ({
       return { ok: false, error: 'Submission in progress.' };
     }
     setIsSubmitting(true);
-    const res = await placeOrder(payload);
-    setIsSubmitting(false);
+    const res = await placeOrder({
+      paymentMethod: payload.paymentMethod,
+      orderType: payload.orderType,
+      tableNumber: payload.tableNumber,
+      specialInstructions: payload.specialInstructions,
+      idempotencyKey: payload.idempotencyKey
+    });
 
-    if (res.ok && res.orderId) {
-      try {
-        confetti({
-          particleCount: 70,
-          spread: 55,
-          origin: { y: 0.65 }
-        });
-      } catch {
-        // confetti fallback
+    if (!res.ok || !res.orderId || !res.order) {
+      setIsSubmitting(false);
+      return { ok: false, error: res.error };
+    }
+
+    if (payload.paymentMethod === 'RAZORPAY') {
+      const rpResult = await launchRazorpayForOrder(res.order);
+      setIsSubmitting(false);
+      if (!rpResult.ok) {
+        return {
+          ok: false,
+          error: rpResult.error,
+          pendingOrderId: res.order.id,
+          pendingOrderToken: res.order.publicToken
+        };
       }
+      return { ok: true };
+    }
+
+    setIsSubmitting(false);
+    setOrderModalOpen(false);
+    setActiveWorkspace('tracking');
+    try {
+      confetti({
+        particleCount: 70,
+        spread: 55,
+        origin: { y: 0.65 }
+      });
+    } catch {
+      // confetti fallback
+    }
+    showNotificationPopup({
+      title: 'Order placed successfully.',
+      message: 'Please pay at the counter.',
+      subtext: `Order #${res.order.id} · Table ${res.order.tableNumber}`,
+      tone: 'info'
+    });
+    return { ok: true };
+  };
+
+  const handleSwitchPendingToCounter = async (orderId: string, token?: string) => {
+    setIsSubmitting(true);
+    const res = await switchOrderToCounter(orderId, token);
+    setIsSubmitting(false);
+    if (res.ok && res.order) {
       setOrderModalOpen(false);
       setActiveWorkspace('tracking');
+      showNotificationPopup({
+        title: 'Order placed successfully.',
+        message: 'Please pay at the counter.',
+        subtext: `Order #${res.order.id} · Table ${res.order.tableNumber}`,
+        tone: 'info'
+      });
     }
     return { ok: res.ok, error: res.error };
   };
@@ -387,8 +554,14 @@ export const RestaurantStorefront: React.FC<RestaurantStorefrontProps> = ({
 
   return (
     <div className="bg-[#F7F4EE] text-[#20201E]">
-      {/* Minimal Editorial Hero Section */}
-      <HomepageHero onExploreMenu={handleExploreMenu} />
+      {/* Minimal Editorial Hero Section (mobile-only on simplified desktop landing) */}
+      {simplifiedDesktop ? (
+        <div className="md:hidden">
+          <HomepageHero onExploreMenu={handleExploreMenu} />
+        </div>
+      ) : (
+        <HomepageHero onExploreMenu={handleExploreMenu} />
+      )}
 
       {/* Mobile Home Storefront Menu Discovery & Inline Ordering */}
       <MobileHomeStorefront
@@ -413,6 +586,7 @@ export const RestaurantStorefront: React.FC<RestaurantStorefrontProps> = ({
       <div className="hidden md:block pb-28">
 
         {/* 1. RESTAURANT INTRODUCTION */}
+        {!simplifiedDesktop && (
         <section className="editorial-section border-b border-[#E2DBD0]">
           <div className="editorial-container">
             <Reveal>
@@ -475,27 +649,66 @@ export const RestaurantStorefront: React.FC<RestaurantStorefrontProps> = ({
             </Reveal>
           </div>
         </section>
+        )}
 
         {/* 2. MENU BROWSER, SEARCH, FILTERS & POPULAR MALABAR DISHES */}
-        <section id="home-menu-desktop" className="editorial-section bg-[#EDE7DC]/55 border-b border-[#E2DBD0] scroll-mt-24">
-          <div className="editorial-container space-y-10">
-            {/* Integrated Dine-In Menu Controls (Preserving Homepage Minimal Aesthetic) */}
-            <div className="bg-white rounded-2xl border border-[#E2DBD0] p-5 lg:p-6 space-y-5">
-              <div className="flex items-center justify-between gap-3">
-                <div className="text-[11px] uppercase tracking-[0.14em] text-[#596B45] font-semibold">
-                  ADUKKALA Dine-In Kitchen Menu
-                </div>
+        <section
+          id="home-menu-desktop"
+          className={
+            simplifiedDesktop
+              ? 'py-7 lg:py-9 bg-[#F7F4EE] scroll-mt-24'
+              : 'editorial-section bg-[#EDE7DC]/55 border-b border-[#E2DBD0] scroll-mt-24'
+          }
+        >
+          <div
+            className={
+              simplifiedDesktop
+                ? 'w-full max-w-[1400px] mx-auto px-4 md:px-8 lg:px-10 space-y-7 lg:space-y-8'
+                : 'editorial-container space-y-10'
+            }
+          >
+            {/* Integrated Dine-In Menu Controls */}
+            <div className="bg-white rounded-xl border border-[#E2DBD0] shadow-[0_1px_4px_rgba(32,32,30,0.04)] p-5 lg:p-6 space-y-4">
+              <div className="flex items-center justify-between gap-4">
+                {simplifiedDesktop ? (
+                  <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                    <h1 className="font-display text-[26px] lg:text-[30px] font-semibold text-[#20201E] leading-none">
+                      Menu
+                    </h1>
+                    <span className="text-[13px] text-[#77736D]">
+                      {tableDisplayLabel
+                        ? `Ordering for ${tableDisplayLabel} · Freshly prepared to order`
+                        : 'Authentic Kerala dishes · Freshly prepared to order'}
+                    </span>
+                  </div>
+                ) : (
+                  <div className="text-[11px] uppercase tracking-[0.14em] text-[#596B45] font-semibold">
+                    ADUKKALA Dine-In Kitchen Menu
+                  </div>
+                )}
 
-                <button
-                  type="button"
-                  onClick={() => setMyOrdersModalOpen(true)}
-                  className="px-4 py-2.5 rounded-xl bg-[#20201E] hover:bg-[#596B45] text-[#F7F4EE] text-[13px] font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0"
-                >
-                  <ClipboardList className="w-4 h-4" />
-                  <span>
-                    What I Ordered{tableOrders.length > 0 ? ` (${tableOrders.length})` : ''}
-                  </span>
-                </button>
+                <div className="flex items-center gap-2.5 shrink-0">
+                  {hasActiveFilter && (
+                    <button
+                      type="button"
+                      onClick={handleResetFilters}
+                      className="px-3 py-2 rounded-lg border border-[#E2DBD0] hover:border-[#B69A63] text-[13px] font-medium text-[#493528] bg-[#F7F4EE] hover:bg-[#EDE7DC] transition-colors whitespace-nowrap"
+                    >
+                      Clear Filters
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => setMyOrdersModalOpen(true)}
+                    className="px-4 py-2 rounded-lg bg-[#20201E] hover:bg-[#596B45] text-[#F7F4EE] text-[13px] font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <ClipboardList className="w-4 h-4" />
+                    <span>
+                      What I Ordered{tableOrders.length > 0 ? ` (${tableOrders.length})` : ''}
+                    </span>
+                  </button>
+                </div>
               </div>
 
               {/* Categories Heading (Left) + Veg / Non-Veg Filter (Right) on Same Row */}
@@ -547,7 +760,7 @@ export const RestaurantStorefront: React.FC<RestaurantStorefrontProps> = ({
                 </div>
 
                 {/* Food Categories Below Header (No pill-style toggles) */}
-                <div className="grid grid-cols-4 lg:grid-cols-8 gap-2.5">
+                <div className="grid grid-cols-4 xl:grid-cols-8 gap-2.5 lg:gap-3">
                   {displayCategories.map((cat) => {
                     const active = selectedCategory === cat.value && !selectedCollection;
                     return (
@@ -579,7 +792,7 @@ export const RestaurantStorefront: React.FC<RestaurantStorefrontProps> = ({
               </div>
             </div>
 
-            {hasActiveFilter ? (
+            {hasActiveFilter || simplifiedDesktop ? (
               <div className="space-y-10">
                 {activeCollectionObj && (
                   <div className="flex flex-wrap items-center justify-between gap-3 bg-white p-4 rounded-2xl border border-[#E2DBD0]">
@@ -633,18 +846,27 @@ export const RestaurantStorefront: React.FC<RestaurantStorefrontProps> = ({
                         }}
                         aria-labelledby={`cat-${categoryName}`}
                       >
-                        <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[#E2DBD0] pb-3 mb-6">
-                          <h2 id={`cat-${categoryName}`} className="type-section text-[#20201E]">
+                        <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[#E2DBD0] pb-2.5 mb-4 lg:mb-5">
+                          <h2
+                            id={`cat-${categoryName}`}
+                            className="font-display text-[24px] lg:text-[28px] font-semibold tracking-tight text-[#20201E]"
+                          >
                             {categoryName}
                           </h2>
-                          <span className="text-[13px] uppercase tracking-[0.14em] text-[#77736D] font-medium">
+                          <span className="text-[12px] uppercase tracking-[0.12em] text-[#77736D] font-medium">
                             {isSearching
                               ? `${items.length} ${items.length === 1 ? 'Match' : 'Matches'}`
                               : `Showing ${visibleItems.length} of ${items.length}`}
                           </span>
                         </div>
 
-                        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 lg:gap-5">
+                        <div
+                          className={
+                            simplifiedDesktop
+                              ? 'grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4 lg:gap-5 items-stretch'
+                              : 'grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4 lg:gap-5 items-stretch'
+                          }
+                        >
                           {visibleItems.map(renderDishCard)}
                         </div>
 
@@ -713,7 +935,7 @@ export const RestaurantStorefront: React.FC<RestaurantStorefrontProps> = ({
           </div>
         </section>
 
-        {!hasActiveFilter && (
+        {!simplifiedDesktop && !hasActiveFilter && (
           <>
         {/* 3. TODAY'S SPECIAL */}
         <section className="editorial-section bg-[#493528] text-[#F7F4EE]">
@@ -1177,6 +1399,8 @@ export const RestaurantStorefront: React.FC<RestaurantStorefrontProps> = ({
           </>
         )}
 
+        {!simplifiedDesktop && (
+          <>
         {/* 11. RESTAURANT GALLERY */}
         <section className="editorial-section border-b border-[#E2DBD0]">
           <div className="editorial-container">
@@ -1485,6 +1709,8 @@ export const RestaurantStorefront: React.FC<RestaurantStorefrontProps> = ({
             </div>
           </div>
         </footer>
+          </>
+        )}
       </div>
 
       {/* Floating View Order bar on Homepage (Mobile, Tablet, Desktop) */}
@@ -1578,6 +1804,7 @@ export const RestaurantStorefront: React.FC<RestaurantStorefrontProps> = ({
         cartGrandTotal={cartGrandTotal}
         guestProfile={guestProfile}
         onSubmitOrder={handleOrderSubmit}
+        onSwitchPendingToCounter={handleSwitchPendingToCounter}
         isSubmitting={isSubmitting}
       />
     </div>

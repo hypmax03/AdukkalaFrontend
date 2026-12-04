@@ -40,10 +40,6 @@ export const MobileBottomNav: React.FC = () => {
     ? orders.filter((o) => o.tableNumber === currentTable).length
     : 0;
 
-  const isOperationsUser = Boolean(
-    authUser && ['admin', 'manager', 'staff'].includes(authUser.role)
-  );
-
   const isAccountActive =
     activeWorkspace === 'login' ||
     activeWorkspace === 'profile' ||
@@ -166,7 +162,22 @@ export const MobileBottomNav: React.FC = () => {
                 </button>
               )}
 
-              {isOperationsUser && (
+              {authUser.role === 'admin' && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setAccountMenuOpen(false);
+                    setActiveWorkspace('owner', 'overview');
+                  }}
+                  className="w-full text-left px-3 py-2 rounded-xl text-[14px] text-[#F7F4EE] hover:bg-white/[0.08] flex items-center gap-2.5 transition-colors"
+                >
+                  <LayoutDashboard className="w-4 h-4 text-[#B69A63]" />
+                  <span>Admin Dashboard</span>
+                </button>
+              )}
+
+              {(authUser.role === 'manager' || authUser.role === 'staff') && (
                 <button
                   type="button"
                   role="menuitem"
@@ -178,7 +189,9 @@ export const MobileBottomNav: React.FC = () => {
                   className="w-full text-left px-3 py-2 rounded-xl text-[14px] text-[#F7F4EE] hover:bg-white/[0.08] flex items-center gap-2.5 transition-colors"
                 >
                   <LayoutDashboard className="w-4 h-4 text-[#B69A63]" />
-                  <span>Dashboard</span>
+                  <span>
+                    {authUser.role === 'manager' ? 'Manager Dashboard' : 'Staff Dashboard'}
+                  </span>
                 </button>
               )}
 

@@ -3,11 +3,16 @@ import { useDemo } from '../../context/DemoContext';
 import type { Order, OrderStatus } from '../../types';
 import { ModalDialog } from '../common/ModalDialog';
 import {
+  formatPaymentMethodLabel,
+  formatPaymentStatusLabel,
+  getPaymentStatusToneClass,
+  isPaymentPaid
+} from '../../utils/paymentDisplay';
+import {
   Bell,
   Clock,
   CheckCircle,
   ChefHat,
-  Sparkles,
   Check,
   Eye,
   History,
@@ -21,7 +26,6 @@ export const WaiterDashboard: React.FC = () => {
     updateOrderStatus,
     updatePaymentStatus,
     getOrderRemainingSeconds,
-    simulateIncomingOrder,
     websiteConfig
   } = useDemo();
 
@@ -34,8 +38,8 @@ export const WaiterDashboard: React.FC = () => {
   const filteredOrders = orders.filter((order) => {
     if (statusFilter !== 'all' && order.status !== statusFilter) return false;
     if (tableFilter !== 'all' && order.tableNumber !== tableFilter) return false;
-    if (paymentFilter === 'paid' && order.paymentStatus !== 'paid') return false;
-    if (paymentFilter === 'unpaid' && order.paymentStatus === 'paid') return false;
+    if (paymentFilter === 'paid' && !isPaymentPaid(order.paymentStatus)) return false;
+    if (paymentFilter === 'unpaid' && isPaymentPaid(order.paymentStatus)) return false;
     return true;
   });
 
@@ -112,15 +116,6 @@ export const WaiterDashboard: React.FC = () => {
                 </button>
               );
             })}
-
-            <button
-              type="button"
-              onClick={simulateIncomingOrder}
-              className="p-3.5 sm:p-4 rounded-xl bg-[#596B45] hover:bg-[#493528] text-[#F7F4EE] font-semibold text-[14px] transition-colors flex flex-col items-center justify-center min-w-[115px] shrink-0"
-            >
-              <Sparkles className="w-5 h-5 text-[#B69A63] mb-1" />
-              <span>+ Test Order</span>
-            </button>
           </div>
         </div>
 
@@ -430,18 +425,16 @@ export const WaiterDashboard: React.FC = () => {
 
                       <div className="flex items-center gap-2">
                         <span
-                          className={`text-[13px] font-semibold px-3 py-1 rounded-full uppercase ${
-                            order.paymentStatus === 'paid'
-                              ? 'bg-[#596B45]/15 text-[#596B45]'
-                              : 'bg-rose-100 text-rose-800'
-                          }`}
+                          className={`text-[13px] font-semibold px-3 py-1 rounded-full border uppercase ${getPaymentStatusToneClass(
+                            order.paymentStatus
+                          )}`}
                         >
-                          ● {order.paymentStatus}
+                          ● {formatPaymentStatusLabel(order.paymentStatus)}
                         </span>
-                        {order.paymentStatus !== 'paid' && (
+                        {!isPaymentPaid(order.paymentStatus) && order.paymentMethod !== 'RAZORPAY' && (
                           <button
                             type="button"
-                            onClick={() => updatePaymentStatus(order.id, 'paid', 'counter')}
+                            onClick={() => updatePaymentStatus(order.id, 'PAID', 'PAY_AT_COUNTER')}
                             className="text-[13px] bg-[#F7F4EE] hover:bg-[#EDE7DC] text-[#20201E] px-3 py-1 rounded-lg border border-[#E2DBD0] font-medium"
                           >
                             Settle
@@ -579,8 +572,8 @@ export const WaiterDashboard: React.FC = () => {
                 </div>
                 <div>
                   <div className="text-[#77736D]">Payment</div>
-                  <div className="font-semibold uppercase text-[#596B45] mt-0.5">
-                    {selectedOrder.paymentStatus} ({selectedOrder.paymentMethod})
+                  <div className="font-semibold text-[#596B45] mt-0.5">
+                    {formatPaymentStatusLabel(selectedOrder.paymentStatus)} ({formatPaymentMethodLabel(selectedOrder.paymentMethod)})
                   </div>
                 </div>
               </div>

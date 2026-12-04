@@ -11,7 +11,10 @@ import {
   Clock,
   ArrowRight,
   UtensilsCrossed,
-  AlertCircle
+  AlertCircle,
+  CreditCard,
+  Banknote,
+  ShieldCheck
 } from 'lucide-react';
 
 interface CartCheckoutDialogProps {
@@ -29,12 +32,13 @@ interface CartCheckoutDialogProps {
   cartGrandTotal: number;
   guestProfile?: GuestProfile;
   onSubmitOrder: (payload: {
-    paymentPreference: 'online' | 'restaurant';
+    paymentMethod: 'PAY_AT_COUNTER' | 'RAZORPAY';
     orderType?: 'dine-in';
     tableNumber?: string;
     specialInstructions?: string;
     idempotencyKey?: string;
-  }) => Promise<{ ok: boolean; error?: string }>;
+  }) => Promise<{ ok: boolean; error?: string; pendingOrderId?: string; pendingOrderToken?: string }>;
+  onSwitchPendingToCounter?: (orderId: string, token?: string) => Promise<{ ok: boolean; error?: string }>;
   isSubmitting: boolean;
 }
 
@@ -60,9 +64,16 @@ export const CartCheckoutDialog: React.FC<CartCheckoutDialogProps> = ({
   cartTax,
   cartGrandTotal,
   onSubmitOrder,
+  onSwitchPendingToCounter,
   isSubmitting
 }) => {
   const [specialInstructions, setSpecialInstructions] = useState('');
+  const [selectedPaymentMethod, setSelectedPaymentMethod] = useState<'PAY_AT_COUNTER' | 'RAZORPAY'>(
+    'PAY_AT_COUNTER'
+  );
+  const [pendingRetryOrder, setPendingRetryOrder] = useState<{ id: string; token?: string } | null>(
+    null
+  );
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submissionKey] = useState(
     () => `sub_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`
@@ -84,8 +95,19 @@ export const CartCheckoutDialog: React.FC<CartCheckoutDialogProps> = ({
     if (isSubmitting || cart.length === 0) return;
     setSubmitError(null);
 
+    if (selectedPaymentMethod === 'PAY_AT_COUNTER' && pendingRetryOrder && onSwitchPendingToCounter) {
+      const switched = await onSwitchPendingToCounter(
+        pendingRetryOrder.id,
+        pendingRetryOrder.token
+      );
+      if (!switched.ok) {
+        setSubmitError(switched.error || 'Could not update payment method.');
+      }
+      return;
+    }
+
     const res = await onSubmitOrder({
-      paymentPreference: 'restaurant',
+      paymentMethod: selectedPaymentMethod,
       orderType: 'dine-in',
       tableNumber: currentTable,
       specialInstructions: specialInstructions.trim() || undefined,
@@ -93,6 +115,9 @@ export const CartCheckoutDialog: React.FC<CartCheckoutDialogProps> = ({
     });
 
     if (!res.ok) {
+      if (res.pendingOrderId) {
+        setPendingRetryOrder({ id: res.pendingOrderId, token: res.pendingOrderToken });
+      }
       setSubmitError(res.error || 'Could not place order. Please verify table and items.');
     }
   };
@@ -130,16 +155,6 @@ export const CartCheckoutDialog: React.FC<CartCheckoutDialogProps> = ({
 
         <form onSubmit={handlePlaceOrder} className="flex flex-col flex-1 overflow-hidden">
           <div className="p-4 sm:p-7 overflow-y-auto space-y-5 flex-1">
-            {submitError && (
-              <div
-                role="alert"
-                className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 flex items-start gap-2.5 text-[14px]"
-              >
-                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                <span>{submitError}</span>
-              </div>
-            )}
-
             {/* Table Confirmation Bar */}
             <div className="p-3.5 sm:p-4 rounded-xl bg-white border border-[#E2DBD0] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
@@ -293,6 +308,90 @@ export const CartCheckoutDialog: React.FC<CartCheckoutDialogProps> = ({
                   />
                 </div>
 
+                {/* Payment Method Selection */}
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-semibold text-[#20201E] text-[14px]">
+                      Payment Method
+                    </span>
+                    <span className="text-[12px] text-[#77736D]">
+                      Guest checkout · No login required
+                    </span>
+                  </div>
+
+                  <div
+                    role="radiogroup"
+                    aria-label="Select payment method"
+                    className="grid grid-cols-1 sm:grid-cols-2 gap-3"
+                  >
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={selectedPaymentMethod === 'RAZORPAY'}
+                      onClick={() => {
+                        setSelectedPaymentMethod('RAZORPAY');
+                        setSubmitError(null);
+                      }}
+                      className={`p-3.5 rounded-xl border text-left transition-colors flex items-start gap-3 ${
+                        selectedPaymentMethod === 'RAZORPAY'
+                          ? 'bg-white border-[#596B45] ring-1 ring-[#596B45]'
+                          : 'bg-white border-[#E2DBD0] hover:border-[#B69A63]'
+                      }`}
+                    >
+                      <div
+                        className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${
+                          selectedPaymentMethod === 'RAZORPAY'
+                            ? 'bg-[#596B45] text-[#F7F4EE]'
+                            : 'bg-[#F7F4EE] text-[#493528]'
+                        }`}
+                      >
+                        <CreditCard className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-[14px] font-semibold text-[#20201E]">
+                          Pay Online
+                        </div>
+                        <div className="text-[12px] text-[#77736D] leading-snug mt-0.5">
+                          UPI, cards &amp; net banking via Razorpay
+                        </div>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={selectedPaymentMethod === 'PAY_AT_COUNTER'}
+                      onClick={() => {
+                        setSelectedPaymentMethod('PAY_AT_COUNTER');
+                        setSubmitError(null);
+                      }}
+                      className={`p-3.5 rounded-xl border text-left transition-colors flex items-start gap-3 ${
+                        selectedPaymentMethod === 'PAY_AT_COUNTER'
+                          ? 'bg-white border-[#596B45] ring-1 ring-[#596B45]'
+                          : 'bg-white border-[#E2DBD0] hover:border-[#B69A63]'
+                      }`}
+                    >
+                      <div
+                        className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${
+                          selectedPaymentMethod === 'PAY_AT_COUNTER'
+                            ? 'bg-[#596B45] text-[#F7F4EE]'
+                            : 'bg-[#F7F4EE] text-[#493528]'
+                        }`}
+                      >
+                        <Banknote className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-[14px] font-semibold text-[#20201E]">
+                          Pay at Counter
+                        </div>
+                        <div className="text-[12px] text-[#77736D] leading-snug mt-0.5">
+                          Order now and pay at the counter
+                        </div>
+                      </div>
+                    </button>
+                  </div>
+                </div>
+
                 {/* Order Total Summary */}
                 <div className="p-4 sm:p-5 rounded-2xl bg-white border border-[#E2DBD0] space-y-2 text-[14px] sm:text-[15px]">
                   <div className="flex justify-between text-[#77736D]">
@@ -306,20 +405,50 @@ export const CartCheckoutDialog: React.FC<CartCheckoutDialogProps> = ({
                     <span className="font-mono text-[#20201E]">₹{cartTax.toFixed(2)}</span>
                   </div>
                   <div className="pt-2.5 border-t border-[#E2DBD0] flex justify-between font-semibold text-[18px] sm:text-[20px] text-[#20201E]">
-                    <span>Total Amount · Table {currentTable}</span>
+                    <span>Total Amount{currentTable ? ` · Table ${currentTable}` : ''}</span>
                     <span className="font-mono text-[#493528]">₹{cartGrandTotal.toFixed(2)}</span>
                   </div>
                 </div>
 
                 <div className="p-3.5 rounded-xl bg-[#20201E] text-[#F7F4EE] flex items-center gap-3">
-                  <Clock className="w-4 h-4 sm:w-5 sm:h-5 text-[#B69A63] shrink-0" />
+                  {selectedPaymentMethod === 'RAZORPAY' ? (
+                    <ShieldCheck className="w-4 h-4 sm:w-5 sm:h-5 text-[#B69A63] shrink-0" />
+                  ) : (
+                    <Clock className="w-4 h-4 sm:w-5 sm:h-5 text-[#B69A63] shrink-0" />
+                  )}
                   <span className="text-[13px] leading-relaxed text-[#D6D0C4]">
-                    Orders are verified &amp; saved immediately for Table {currentTable}. Place additional rounds anytime.
+                    {selectedPaymentMethod === 'RAZORPAY'
+                      ? `Razorpay checkout opens securely for ₹${cartGrandTotal.toFixed(2)}. Payment is verified on the server before marking Paid.`
+                      : `Your order will be saved${currentTable ? ` for Table ${currentTable}` : ''} with status Pending. Please pay at the counter.`}
                   </span>
                 </div>
               </>
             )}
           </div>
+
+          {submitError && (
+            <div
+              role="alert"
+              className="mx-4 sm:mx-5 mb-2 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 flex items-center justify-between gap-3 text-[13px] sm:text-[14px]"
+            >
+              <div className="flex items-start gap-2.5">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{submitError}</span>
+              </div>
+              {pendingRetryOrder && onSwitchPendingToCounter && selectedPaymentMethod === 'RAZORPAY' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedPaymentMethod('PAY_AT_COUNTER');
+                    setSubmitError(null);
+                  }}
+                  className="text-[12px] font-semibold underline whitespace-nowrap shrink-0 text-[#493528]"
+                >
+                  Pay at Counter Instead
+                </button>
+              )}
+            </div>
+          )}
 
           <div className="p-4 sm:p-5 bg-white border-t border-[#E2DBD0] flex flex-col sm:flex-row gap-3">
             <button type="button" onClick={onClose} className="btn-editorial-secondary">
@@ -332,8 +461,12 @@ export const CartCheckoutDialog: React.FC<CartCheckoutDialogProps> = ({
             >
               <span>
                 {isSubmitting
-                  ? 'Sending to Kitchen...'
-                  : `Place Order · ₹${cartGrandTotal.toFixed(2)}`}
+                  ? selectedPaymentMethod === 'RAZORPAY'
+                    ? 'Opening Payment...'
+                    : 'Placing Order...'
+                  : selectedPaymentMethod === 'RAZORPAY'
+                    ? `Pay Online · ₹${cartGrandTotal.toFixed(2)}`
+                    : `Place Order · ₹${cartGrandTotal.toFixed(2)}`}
               </span>
               {!isSubmitting && <ArrowRight className="w-4 h-4 sm:w-5 sm:h-5" />}
             </button>

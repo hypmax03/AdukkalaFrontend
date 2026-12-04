@@ -15,7 +15,8 @@ import type {
   OwnerTabType,
   UserRole,
   CustomerDishRating,
-  FoodReviewRecord
+  FoodReviewRecord,
+  NotificationPopup
 } from '../types';
 import {
   INITIAL_CATEGORIES,
@@ -28,6 +29,18 @@ import { apiRequest, ApiError } from '../utils/api';
 interface PlaceOrderResult {
   ok: boolean;
   orderId?: string;
+  order?: Order;
+  deduplicated?: boolean;
+  error?: string;
+}
+
+interface RazorpayInitResult {
+  ok: boolean;
+  keyId?: string;
+  razorpayOrderId?: string;
+  amount?: number;
+  currency?: string;
+  order?: Order;
   error?: string;
 }
 
@@ -113,12 +126,24 @@ interface DemoContextType {
   refreshOrders: () => Promise<void>;
   refreshMyOrders: () => Promise<void>;
   placeOrder: (options?: {
-    paymentPreference?: 'online' | 'restaurant';
+    paymentMethod?: 'PAY_AT_COUNTER' | 'RAZORPAY';
     orderType?: 'dine-in' | 'pickup' | 'delivery';
     tableNumber?: string;
     specialInstructions?: string;
     idempotencyKey?: string;
   }) => Promise<PlaceOrderResult>;
+  initiateRazorpayPayment: (orderId: string, token?: string) => Promise<RazorpayInitResult>;
+  verifyRazorpayPayment: (
+    orderId: string,
+    payload: {
+      token?: string;
+      razorpay_order_id: string;
+      razorpay_payment_id: string;
+      razorpay_signature: string;
+    }
+  ) => Promise<PlaceOrderResult>;
+  recordRazorpayFailure: (orderId: string, token?: string, reason?: string) => Promise<PlaceOrderResult>;
+  switchOrderToCounter: (orderId: string, token?: string) => Promise<PlaceOrderResult>;
   updateExistingOrder: (
     orderId: string,
     updatedItems: { menuItemId: string; name: string; price: number; quantity: number; isVeg: boolean }[],
@@ -133,9 +158,7 @@ interface DemoContextType {
     txnRef?: string
   ) => Promise<void>;
 
-  // Timer controls
-  expireOrderTimer: (orderId: string) => void;
-  resetOrderTimer: (orderId: string) => void;
+  // Timer helpers
   getOrderRemainingSeconds: (order: Order) => number;
 
   // Website Config (MongoDB persisted)
@@ -160,11 +183,14 @@ interface DemoContextType {
     error?: string;
   }>;
 
-  // Utilities
-  simulateIncomingOrder: () => Promise<void>;
+  // Utilities & Notifications
   resetDemoData: () => void;
   toastMessage: string | null;
   showToast: (msg: string) => void;
+  dismissToast: () => void;
+  notificationPopup: NotificationPopup | null;
+  showNotificationPopup: (popup: NotificationPopup) => void;
+  dismissNotificationPopup: () => void;
 }
 
 const DemoContext = createContext<DemoContextType | undefined>(undefined);
@@ -425,13 +451,35 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
     'all' | 'veg' | 'non-veg' | 'bestseller' | 'special' | null
   >(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [notificationPopup, setNotificationPopup] = useState<NotificationPopup | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
   const pendingSubmitRef = useRef<boolean>(false);
 
+  const dismissToast = useCallback(() => {
+    if (toastTimerRef.current) {
+      window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+    setToastMessage(null);
+  }, []);
+
   const showToast = useCallback((msg: string) => {
+    if (toastTimerRef.current) {
+      window.clearTimeout(toastTimerRef.current);
+    }
     setToastMessage(msg);
-    setTimeout(() => {
+    toastTimerRef.current = window.setTimeout(() => {
       setToastMessage((prev) => (prev === msg ? null : prev));
+      toastTimerRef.current = null;
     }, 3800);
+  }, []);
+
+  const showNotificationPopup = useCallback((popup: NotificationPopup) => {
+    setNotificationPopup(popup);
+  }, []);
+
+  const dismissNotificationPopup = useCallback(() => {
+    setNotificationPopup(null);
   }, []);
 
   const getPermittedRouteForRole = useCallback(
@@ -725,13 +773,13 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
   }, [authUser, activeWorkspace, refreshOrders]);
 
-  const notifyOrderSync = () => {
+  const notifyOrderSync = useCallback(() => {
     if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
       const bc = new BroadcastChannel('adukkala_orders_channel');
       bc.postMessage({ type: 'ORDERS_UPDATED' });
       bc.close();
     }
-  };
+  }, []);
 
   const setCurrentTable = useCallback(
     (tableId: string) => {
@@ -847,9 +895,16 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const res = await apiRequest<{ users: AuthUser[] }>('/api/users');
       setStaffUsers(res.users || []);
     } catch (err) {
-      if (err instanceof ApiError) showToast(err.message);
+      if (err instanceof ApiError) {
+        if (err.status === 401) {
+          setIntendedPath('/admin/dashboard');
+          handleSessionExpired();
+          return;
+        }
+        showToast(err.message);
+      }
     }
-  }, [showToast]);
+  }, [handleSessionExpired, showToast]);
 
   const createStaffUser = async (payload: {
     name: string;
@@ -982,7 +1037,7 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
       return [...prev, { menuItem: item, quantity: safeQty, notes }];
     });
-    showToast(`Added ${item.name} to your order`);
+    showToast(`Added ${item.name} to your order.`);
   };
 
   const removeFromCart = (itemId: string) => {
@@ -1122,13 +1177,38 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
+  const syncSavedOrder = useCallback(
+    (savedOrder: Order, tableForOrder?: string) => {
+      setOrders((prev) => {
+        const filtered = prev.filter((o) => o.id !== savedOrder.id);
+        return [savedOrder, ...filtered];
+      });
+      if (authUser) {
+        setMyOrders((prev) => {
+          const filtered = prev.filter((o) => o.id !== savedOrder.id);
+          return [savedOrder, ...filtered];
+        });
+      }
+      setActiveOrderId(savedOrder.id);
+      const tId = tableForOrder || savedOrder.tableNumber;
+      if (tId) {
+        setTables((prev) =>
+          prev.map((t) => (t.id === tId ? { ...t, currentOrderId: savedOrder.id } : t))
+        );
+      }
+      notifyOrderSync();
+    },
+    [authUser, notifyOrderSync]
+  );
+
   // Real Backend Order Placement (MongoDB persisted, server-calculated pricing, idempotency guard)
   const placeOrder = async ({
+    paymentMethod = 'PAY_AT_COUNTER',
     tableNumber,
     specialInstructions,
     idempotencyKey
   }: {
-    paymentPreference?: 'online' | 'restaurant';
+    paymentMethod?: 'PAY_AT_COUNTER' | 'RAZORPAY';
     orderType?: 'dine-in' | 'pickup' | 'delivery';
     tableNumber?: string;
     specialInstructions?: string;
@@ -1154,6 +1234,7 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
         method: 'POST',
         body: JSON.stringify({
           tableNumber: targetTable,
+          paymentMethod,
           items: validItems.map((ci) => ({
             menuItemId: ci.menuItem.id,
             quantity: ci.quantity,
@@ -1165,30 +1246,108 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
       });
 
       const savedOrder = data.order;
-      setOrders((prev) => {
-        const filtered = prev.filter((o) => o.id !== savedOrder.id);
-        return [savedOrder, ...filtered];
-      });
-      if (authUser) {
-        setMyOrders((prev) => {
-          const filtered = prev.filter((o) => o.id !== savedOrder.id);
-          return [savedOrder, ...filtered];
-        });
+      syncSavedOrder(savedOrder, targetTable);
+      if (paymentMethod === 'PAY_AT_COUNTER') {
+        clearCart();
       }
-      setActiveOrderId(savedOrder.id);
-      setTables((prev) =>
-        prev.map((t) => (t.id === targetTable ? { ...t, currentOrderId: savedOrder.id } : t))
-      );
-      clearCart();
-      notifyOrderSync();
-      showToast(`Order #${savedOrder.id} sent to kitchen for Table ${targetTable}!`);
-      return { ok: true, orderId: savedOrder.id };
+      return { ok: true, orderId: savedOrder.id, order: savedOrder, deduplicated: Boolean(data.deduplicated) };
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to place order. Please try again.';
-      showToast(msg);
       return { ok: false, error: msg };
     } finally {
       pendingSubmitRef.current = false;
+    }
+  };
+
+  const initiateRazorpayPayment = async (orderId: string, token?: string): Promise<RazorpayInitResult> => {
+    try {
+      const data = await apiRequest<{
+        keyId: string;
+        razorpayOrderId: string;
+        amount: number;
+        currency: string;
+        order: Order;
+      }>(`/api/orders/${encodeURIComponent(orderId)}/payment/razorpay`, {
+        method: 'POST',
+        body: JSON.stringify({ token })
+      });
+      syncSavedOrder(data.order);
+      return {
+        ok: true,
+        keyId: data.keyId,
+        razorpayOrderId: data.razorpayOrderId,
+        amount: data.amount,
+        currency: data.currency,
+        order: data.order
+      };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to start online payment.';
+      return { ok: false, error: msg };
+    }
+  };
+
+  const verifyRazorpayPayment = async (
+    orderId: string,
+    payload: {
+      token?: string;
+      razorpay_order_id: string;
+      razorpay_payment_id: string;
+      razorpay_signature: string;
+    }
+  ): Promise<PlaceOrderResult> => {
+    try {
+      const data = await apiRequest<{ ok: boolean; verified: boolean; deduplicated?: boolean; order: Order }>(
+        `/api/orders/${encodeURIComponent(orderId)}/payment/verify`,
+        {
+          method: 'POST',
+          body: JSON.stringify(payload)
+        }
+      );
+      syncSavedOrder(data.order);
+      clearCart();
+      return { ok: true, orderId: data.order.id, order: data.order, deduplicated: Boolean(data.deduplicated) };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Payment wasn't completed. Please try again.";
+      return { ok: false, error: msg };
+    }
+  };
+
+  const recordRazorpayFailure = async (
+    orderId: string,
+    token?: string,
+    reason?: string
+  ): Promise<PlaceOrderResult> => {
+    try {
+      const data = await apiRequest<{ ok: boolean; order: Order }>(
+        `/api/orders/${encodeURIComponent(orderId)}/payment/failure`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ token, reason })
+        }
+      );
+      syncSavedOrder(data.order);
+      return { ok: true, orderId: data.order.id, order: data.order };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Payment wasn't completed. Please try again.";
+      return { ok: false, error: msg };
+    }
+  };
+
+  const switchOrderToCounter = async (orderId: string, token?: string): Promise<PlaceOrderResult> => {
+    try {
+      const data = await apiRequest<{ ok: boolean; order: Order }>(
+        `/api/orders/${encodeURIComponent(orderId)}/payment/counter`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ token })
+        }
+      );
+      syncSavedOrder(data.order);
+      clearCart();
+      return { ok: true, orderId: data.order.id, order: data.order };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Unable to switch payment method.';
+      return { ok: false, error: msg };
     }
   };
 
@@ -1267,22 +1426,6 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  const expireOrderTimer = (orderId: string) => {
-    setOrders((prev) =>
-      prev.map((o) =>
-        o.id === orderId ? { ...o, editExpiresAt: Date.now() - 1000, editingLocked: true } : o
-      )
-    );
-  };
-
-  const resetOrderTimer = (orderId: string) => {
-    setOrders((prev) =>
-      prev.map((o) =>
-        o.id === orderId ? { ...o, editExpiresAt: Date.now() + 120 * 1000, editingLocked: false } : o
-      )
-    );
-  };
-
   const getOrderRemainingSeconds = (order: Order): number => {
     if (order.editingLocked) return 0;
     const diff = Math.floor((order.editExpiresAt - Date.now()) / 1000);
@@ -1308,28 +1451,6 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
       isPublished: true,
       lastPublishedAt: `Today at ${formatted}`
     });
-  };
-
-  const simulateIncomingOrder = async () => {
-    const available = menuItems.filter((m) => m.isAvailable);
-    if (available.length === 0) return;
-    const sample = [available[0], available[Math.min(5, available.length - 1)]];
-    const randTable = String(Math.floor(Math.random() * 11) + 1).padStart(2, '0');
-    try {
-      const res = await apiRequest<{ order: Order }>('/api/orders', {
-        method: 'POST',
-        body: JSON.stringify({
-          tableNumber: randTable,
-          items: sample.map((s) => ({ menuItemId: s.id, quantity: 1 })),
-          specialInstructions: 'Kitchen test order'
-        })
-      });
-      setOrders((prev) => [res.order, ...prev]);
-      notifyOrderSync();
-      showToast(`Order #${res.order.id} saved for Table ${randTable}`);
-    } catch (err) {
-      if (err instanceof ApiError) showToast(err.message);
-    }
   };
 
   const loadFoodReviews = useCallback(async () => {
@@ -1492,17 +1613,18 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
         refreshOrders,
         refreshMyOrders,
         placeOrder,
+        initiateRazorpayPayment,
+        verifyRazorpayPayment,
+        recordRazorpayFailure,
+        switchOrderToCounter,
         updateExistingOrder,
         cancelOrder,
         updateOrderStatus,
         updatePaymentStatus,
-        expireOrderTimer,
-        resetOrderTimer,
         getOrderRemainingSeconds,
         websiteConfig,
         updateWebsiteConfig,
         publishWebsite,
-        simulateIncomingOrder,
         myRatings,
         foodReviews,
         loadFoodReviews,
@@ -1510,7 +1632,11 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
         submitFoodRating,
         resetDemoData,
         toastMessage,
-        showToast
+        showToast,
+        dismissToast,
+        notificationPopup,
+        showNotificationPopup,
+        dismissNotificationPopup
       }}
     >
       {children}

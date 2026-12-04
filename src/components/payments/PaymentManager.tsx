@@ -1,14 +1,22 @@
 import React, { useState } from 'react';
 import { useDemo } from '../../context/DemoContext';
-import type { Order, PaymentStatus } from '../../types';
+import type { Order } from '../../types';
 import { ModalDialog } from '../common/ModalDialog';
+import {
+  formatPaymentMethodLabel,
+  formatPaymentStatusLabel,
+  getPaymentStatusToneClass,
+  isPaymentFailed,
+  isPaymentPaid,
+  isPaymentPending,
+  isPaymentRefunded
+} from '../../utils/paymentDisplay';
 import {
   CreditCard,
   CheckCircle2,
   XCircle,
   RotateCcw,
   Search,
-  ShieldCheck,
   Banknote
 } from 'lucide-react';
 
@@ -16,50 +24,40 @@ interface PaymentManagerProps {
   embedded?: boolean;
 }
 
+type NormalizedPaymentFilter = 'all' | 'paid' | 'pending' | 'failed' | 'refunded';
+
 export const PaymentManager: React.FC<PaymentManagerProps> = ({ embedded = false }) => {
   const { orders, updatePaymentStatus } = useDemo();
 
-  const [statusFilter, setStatusFilter] = useState<'all' | PaymentStatus>('all');
+  const [statusFilter, setStatusFilter] = useState<NormalizedPaymentFilter>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
-  const [simulatorModalOrder, setSimulatorModalOrder] = useState<Order | null>(null);
+  const [settlementOrder, setSettlementOrder] = useState<Order | null>(null);
 
   const filteredOrders = orders.filter((order) => {
-    if (statusFilter !== 'all' && order.paymentStatus !== statusFilter) return false;
+    if (statusFilter === 'paid' && !isPaymentPaid(order.paymentStatus)) return false;
+    if (statusFilter === 'pending' && !isPaymentPending(order.paymentStatus)) return false;
+    if (statusFilter === 'failed' && !isPaymentFailed(order.paymentStatus)) return false;
+    if (statusFilter === 'refunded' && !isPaymentRefunded(order.paymentStatus)) return false;
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase();
       const matchId = order.id.toLowerCase().includes(q);
       const matchTable = `table ${order.tableNumber}`.toLowerCase().includes(q);
       const matchGuest = order.customerName?.toLowerCase().includes(q);
-      const matchTxn = order.transactionRef?.toLowerCase().includes(q);
+      const matchTxn = (order.razorpayPaymentId || order.transactionRef)?.toLowerCase().includes(q);
       if (!matchId && !matchTable && !matchGuest && !matchTxn) return false;
     }
     return true;
   });
 
   const totalPaid = orders
-    .filter((o) => o.paymentStatus === 'paid')
+    .filter((o) => isPaymentPaid(o.paymentStatus))
     .reduce((a, b) => a + b.total, 0);
   const totalUnpaid = orders
-    .filter((o) => o.paymentStatus === 'unpaid' || o.paymentStatus === 'pending')
+    .filter((o) => isPaymentPending(o.paymentStatus))
     .reduce((a, b) => a + b.total, 0);
   const totalRefunded = orders
-    .filter((o) => o.paymentStatus === 'refunded')
+    .filter((o) => isPaymentRefunded(o.paymentStatus))
     .reduce((a, b) => a + b.total, 0);
-
-  const getStatusBadge = (st: PaymentStatus) => {
-    switch (st) {
-      case 'paid':
-        return 'bg-[#596B45]/15 text-[#596B45] border-[#596B45]/30';
-      case 'unpaid':
-        return 'bg-amber-100 text-amber-800 border-amber-200';
-      case 'pending':
-        return 'bg-blue-100 text-blue-800 border-blue-200';
-      case 'failed':
-        return 'bg-rose-100 text-rose-800 border-rose-200';
-      case 'refunded':
-        return 'bg-purple-100 text-purple-800 border-purple-200';
-    }
-  };
 
   return (
     <div className={embedded ? 'space-y-8' : 'min-h-screen bg-[#F7F4EE] text-[#20201E] py-12 sm:py-16'}>
@@ -78,15 +76,12 @@ export const PaymentManager: React.FC<PaymentManagerProps> = ({ embedded = false
                 Reconcile table bills, instant UPI payments, card settlements, and refunds.
               </p>
             </div>
-            <span className="text-[14px] bg-white/10 text-[#E2DBD0] px-4 py-2.5 rounded-xl border border-white/15 font-medium self-start md:self-auto">
-              Simulated Gateway Sandbox
-            </span>
           </div>
         ) : (
           <div className="space-y-1.5">
             <h1 className="type-section text-[#20201E]">Payments &amp; Settlement Ledger</h1>
             <p className="type-body text-[#77736D]">
-              Reconcile guest bills, counter settlements, and simulated refunds.
+              Reconcile guest bills, counter settlements, and refunds.
             </p>
           </div>
         )}
@@ -98,17 +93,17 @@ export const PaymentManager: React.FC<PaymentManagerProps> = ({ embedded = false
               ₹{totalPaid.toFixed(2)}
             </div>
             <div className="text-[14px] text-[#596B45] font-medium mt-1.5">
-              {orders.filter((o) => o.paymentStatus === 'paid').length} transactions confirmed
+              {orders.filter((o) => isPaymentPaid(o.paymentStatus)).length} transactions confirmed
             </div>
           </div>
 
           <div className="editorial-card bg-white">
-            <div className="text-[15px] font-medium text-[#77736D]">Outstanding / In-Dining</div>
+            <div className="text-[15px] font-medium text-[#77736D]">Outstanding / Pay at Counter</div>
             <div className="text-3xl font-mono font-semibold text-amber-700 mt-2">
               ₹{totalUnpaid.toFixed(2)}
             </div>
             <div className="text-[14px] text-amber-800 font-medium mt-1.5">
-              {orders.filter((o) => o.paymentStatus === 'unpaid' || o.paymentStatus === 'pending').length} tables pending
+              {orders.filter((o) => isPaymentPending(o.paymentStatus)).length} orders pending
             </div>
           </div>
 
@@ -118,14 +113,14 @@ export const PaymentManager: React.FC<PaymentManagerProps> = ({ embedded = false
               ₹{totalRefunded.toFixed(2)}
             </div>
             <div className="text-[14px] text-purple-700 font-medium mt-1.5">
-              {orders.filter((o) => o.paymentStatus === 'refunded').length} refunds logged
+              {orders.filter((o) => isPaymentRefunded(o.paymentStatus)).length} refunds logged
             </div>
           </div>
         </div>
 
         <div className="p-5 sm:p-6 bg-white rounded-2xl border border-[#E2DBD0] flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-4">
           <div className="flex items-center gap-2 overflow-x-auto pb-1 lg:pb-0 scrollbar-none">
-            {(['all', 'paid', 'unpaid', 'pending', 'failed', 'refunded'] as const).map((st) => (
+            {(['all', 'paid', 'pending', 'failed', 'refunded'] as const).map((st) => (
               <button
                 key={st}
                 type="button"
@@ -196,29 +191,35 @@ export const PaymentManager: React.FC<PaymentManagerProps> = ({ embedded = false
                       <td data-label="Amount" className="px-6 py-4 font-mono font-semibold text-[#20201E]">
                         ₹{order.total.toFixed(2)}
                       </td>
-                      <td data-label="Method" className="px-6 py-4 uppercase text-[#77736D] font-medium">
-                        {order.paymentMethod || 'COUNTER'}
+                      <td data-label="Method" className="px-6 py-4 text-[#77736D] font-medium">
+                        {formatPaymentMethodLabel(order.paymentMethod)}
                       </td>
                       <td data-label="Reference" className="px-6 py-4 font-mono text-[14px] text-[#77736D]">
-                        {order.transactionRef || '—'}
+                        {order.razorpayPaymentId || order.transactionRef || '—'}
                       </td>
                       <td data-label="Status" className="px-6 py-4">
                         <span
-                          className={`text-[13px] font-semibold px-3 py-1 rounded-full border uppercase ${getStatusBadge(
+                          className={`text-[13px] font-semibold px-3 py-1 rounded-full border uppercase ${getPaymentStatusToneClass(
                             order.paymentStatus
                           )}`}
                         >
-                          ● {order.paymentStatus}
+                          ● {formatPaymentStatusLabel(order.paymentStatus)}
                         </span>
                       </td>
                       <td data-label="Action" className="px-6 py-4 text-right">
-                        <button
-                          type="button"
-                          onClick={() => setSimulatorModalOrder(order)}
-                          className="px-4 py-2 rounded-xl bg-[#596B45] hover:bg-[#4A5939] text-[#F7F4EE] text-[14px] font-semibold transition-colors"
-                        >
-                          Settle
-                        </button>
+                        {order.paymentMethod === 'RAZORPAY' && !isPaymentPaid(order.paymentStatus) ? (
+                          <span className="text-[12px] text-[#77736D] font-medium">
+                            Awaiting Razorpay
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setSettlementOrder(order)}
+                            className="px-4 py-2 rounded-xl bg-[#596B45] hover:bg-[#4A5939] text-[#F7F4EE] text-[14px] font-semibold transition-colors"
+                          >
+                            {isPaymentPaid(order.paymentStatus) ? 'Manage' : 'Settle'}
+                          </button>
+                        )}
                       </td>
                     </tr>
                   ))
@@ -227,35 +228,28 @@ export const PaymentManager: React.FC<PaymentManagerProps> = ({ embedded = false
             </table>
           </div>
         </div>
-
-        <div className="p-5 rounded-2xl bg-[#EDE7DC]/70 border border-[#E2DBD0] text-[15px] text-[#77736D] flex items-center gap-3">
-          <ShieldCheck className="w-5 h-5 text-[#596B45] shrink-0" />
-          <span>
-            <strong className="text-[#20201E]">Simulated Financial Sandbox:</strong> Transaction actions simulate settlement workflows for demonstration without processing real charges.
-          </span>
-        </div>
       </div>
 
-      {simulatorModalOrder && (
+      {settlementOrder && (
         <ModalDialog
-          open={Boolean(simulatorModalOrder)}
-          onClose={() => setSimulatorModalOrder(null)}
-          labelledBy="pm-sim-title"
+          open={Boolean(settlementOrder)}
+          onClose={() => setSettlementOrder(null)}
+          labelledBy="pm-settle-title"
           maxWidthClass="max-w-lg"
         >
           <div className="bg-white rounded-2xl border border-[#E2DBD0] shadow-2xl overflow-hidden">
             <div className="p-6 sm:p-7 bg-[#171715] text-[#F7F4EE] flex items-center justify-between">
               <div>
-                <h1 id="pm-sim-title" className="font-display text-3xl font-medium">
-                  Simulate Payment
+                <h1 id="pm-settle-title" className="font-display text-3xl font-medium">
+                  Update Payment
                 </h1>
                 <p className="text-[15px] text-[#A9A39A] mt-0.5">
-                  Order #{simulatorModalOrder.id} · Table {simulatorModalOrder.tableNumber}
+                  Order #{settlementOrder.id} · Table {settlementOrder.tableNumber}
                 </p>
               </div>
               <button
                 type="button"
-                onClick={() => setSimulatorModalOrder(null)}
+                onClick={() => setSettlementOrder(null)}
                 aria-label="Close payment modal"
                 className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center"
               >
@@ -267,61 +261,50 @@ export const PaymentManager: React.FC<PaymentManagerProps> = ({ embedded = false
               <div className="p-5 bg-[#F7F4EE] rounded-xl border border-[#E2DBD0] flex justify-between items-center">
                 <span className="text-[#77736D]">Order Amount</span>
                 <span className="text-[22px] font-mono font-semibold text-[#20201E]">
-                  ₹{simulatorModalOrder.total.toFixed(2)}
+                  ₹{settlementOrder.total.toFixed(2)}
                 </span>
               </div>
 
               <div className="space-y-3">
-                <button
-                  type="button"
-                  onClick={() => {
-                    updatePaymentStatus(simulatorModalOrder.id, 'paid', 'upi');
-                    setSimulatorModalOrder(null);
-                  }}
-                  className="w-full p-4 rounded-xl border border-[#596B45]/40 bg-[#596B45]/10 hover:bg-[#596B45]/15 text-left flex items-center justify-between"
-                >
-                  <div>
-                    <div className="font-semibold text-[#20201E]">Mark Paid (UPI Instant)</div>
-                    <div className="text-[14px] text-[#77736D]">Simulated UPI capture</div>
-                  </div>
-                  <CheckCircle2 className="w-5 h-5 text-[#596B45]" />
-                </button>
+                {settlementOrder.paymentMethod !== 'RAZORPAY' && !isPaymentPaid(settlementOrder.paymentStatus) && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        updatePaymentStatus(settlementOrder.id, 'PAID', 'PAY_AT_COUNTER');
+                        setSettlementOrder(null);
+                      }}
+                      className="w-full p-4 rounded-xl border border-[#596B45]/40 bg-[#596B45]/10 hover:bg-[#596B45]/15 text-left flex items-center justify-between"
+                    >
+                      <div>
+                        <div className="font-semibold text-[#20201E]">Mark Paid at Counter</div>
+                        <div className="text-[14px] text-[#77736D]">Cash / Counter UPI collected by staff</div>
+                      </div>
+                      <Banknote className="w-5 h-5 text-[#596B45]" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        updatePaymentStatus(settlementOrder.id, 'PAID', 'cash');
+                        setSettlementOrder(null);
+                      }}
+                      className="w-full p-4 rounded-xl border border-[#E2DBD0] bg-[#F7F4EE] hover:bg-[#EDE7DC] text-left flex items-center justify-between"
+                    >
+                      <div>
+                        <div className="font-semibold text-[#20201E]">Settle in Cash</div>
+                        <div className="text-[14px] text-[#77736D]">Collected by floor staff</div>
+                      </div>
+                      <CheckCircle2 className="w-5 h-5 text-[#20201E]" />
+                    </button>
+                  </>
+                )}
 
                 <button
                   type="button"
                   onClick={() => {
-                    updatePaymentStatus(simulatorModalOrder.id, 'paid', 'counter');
-                    setSimulatorModalOrder(null);
-                  }}
-                  className="w-full p-4 rounded-xl border border-[#E2DBD0] bg-[#F7F4EE] hover:bg-[#EDE7DC] text-left flex items-center justify-between"
-                >
-                  <div>
-                    <div className="font-semibold text-[#20201E]">Settle at Restaurant</div>
-                    <div className="text-[14px] text-[#77736D]">Collected by floor staff</div>
-                  </div>
-                  <Banknote className="w-5 h-5 text-[#20201E]" />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    updatePaymentStatus(simulatorModalOrder.id, 'failed');
-                    setSimulatorModalOrder(null);
-                  }}
-                  className="w-full p-4 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-left flex items-center justify-between"
-                >
-                  <div>
-                    <div className="font-semibold text-rose-900">Simulate Failed Payment</div>
-                    <div className="text-[14px] text-rose-700">Authorization declined</div>
-                  </div>
-                  <XCircle className="w-5 h-5 text-rose-700" />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    updatePaymentStatus(simulatorModalOrder.id, 'refunded');
-                    setSimulatorModalOrder(null);
+                    updatePaymentStatus(settlementOrder.id, 'REFUNDED');
+                    setSettlementOrder(null);
                   }}
                   className="w-full p-4 rounded-xl border border-purple-200 bg-purple-50 hover:bg-purple-100 text-left flex items-center justify-between"
                 >

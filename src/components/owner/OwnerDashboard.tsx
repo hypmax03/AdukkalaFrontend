@@ -5,6 +5,12 @@ import { ModalDialog } from '../common/ModalDialog';
 import { BrandLogo } from '../common/BrandLogo';
 import { PaymentManager } from '../payments/PaymentManager';
 import {
+  formatPaymentMethodLabel,
+  formatPaymentStatusLabel,
+  getPaymentStatusToneClass,
+  isPaymentPaid
+} from '../../utils/paymentDisplay';
+import {
   LayoutDashboard,
   ShoppingBag,
   UtensilsCrossed,
@@ -133,8 +139,8 @@ export const OwnerDashboard: React.FC = () => {
   });
 
   const totalOrdersCount = orders.length;
-  const paidOrders = orders.filter((o) => o.paymentStatus === 'paid');
-  const unpaidOrders = orders.filter((o) => o.paymentStatus !== 'paid');
+  const paidOrders = orders.filter((o) => isPaymentPaid(o.paymentStatus));
+  const unpaidOrders = orders.filter((o) => !isPaymentPaid(o.paymentStatus));
   const totalCollectedRevenue = paidOrders.reduce((sum, o) => sum + o.total, 0);
   const totalUnpaidRevenue = unpaidOrders.reduce((sum, o) => sum + o.total, 0);
   const activeTablesCount = tables.filter((t) =>
@@ -144,8 +150,8 @@ export const OwnerDashboard: React.FC = () => {
     totalOrdersCount > 0 ? orders.reduce((sum, o) => sum + o.total, 0) / totalOrdersCount : 0;
 
   const filteredOrders = orders.filter((o) => {
-    if (orderPaymentFilter === 'paid' && o.paymentStatus !== 'paid') return false;
-    if (orderPaymentFilter === 'unpaid' && o.paymentStatus === 'paid') return false;
+    if (orderPaymentFilter === 'paid' && !isPaymentPaid(o.paymentStatus)) return false;
+    if (orderPaymentFilter === 'unpaid' && isPaymentPaid(o.paymentStatus)) return false;
     return true;
   });
 
@@ -265,12 +271,21 @@ export const OwnerDashboard: React.FC = () => {
   }, [orders]);
 
   const analyticsData = useMemo(() => {
-    const methodCounts = { upi: 0, card: 0, counter: 0, cash: 0 };
+    const methodCounts: Record<string, number> = {
+      RAZORPAY: 0,
+      PAY_AT_COUNTER: 0,
+      upi: 0,
+      card: 0,
+      counter: 0,
+      cash: 0
+    };
     const dishVolume = new Map<string, { name: string; qty: number; revenue: number }>();
 
     orders.forEach((o) => {
       if (o.paymentMethod in methodCounts) {
         methodCounts[o.paymentMethod] += 1;
+      } else {
+        methodCounts.PAY_AT_COUNTER += 1;
       }
       o.items.forEach((item) => {
         const existing = dishVolume.get(item.menuItemId);
@@ -345,7 +360,7 @@ export const OwnerDashboard: React.FC = () => {
           <div className="pb-6 border-b border-white/10 mb-6 space-y-2">
             <BrandLogo size="sm" tone="light" />
             <div className="text-[12px] uppercase tracking-[0.16em] text-[#B69A63]">
-              ADUKKALA Admin Suite
+              Admin Suite
             </div>
           </div>
 
@@ -558,15 +573,11 @@ export const OwnerDashboard: React.FC = () => {
                             </td>
                             <td data-label="Payment" className="px-6 py-4">
                               <span
-                                className={`text-[13px] font-semibold px-3 py-1 rounded-full uppercase ${
-                                  order.paymentStatus === 'paid'
-                                    ? 'bg-[#596B45]/15 text-[#596B45]'
-                                    : order.paymentStatus === 'failed'
-                                    ? 'bg-rose-100 text-rose-800'
-                                    : 'bg-amber-100 text-amber-800'
-                                }`}
+                                className={`text-[13px] font-semibold px-3 py-1 rounded-full border uppercase ${getPaymentStatusToneClass(
+                                  order.paymentStatus
+                                )}`}
                               >
-                                ● {order.paymentStatus}
+                                ● {formatPaymentStatusLabel(order.paymentStatus)}
                               </span>
                             </td>
                             <td data-label="Action" className="px-6 py-4 text-right">
@@ -676,7 +687,7 @@ export const OwnerDashboard: React.FC = () => {
                                   ₹{o.total.toFixed(2)}
                                 </div>
                                 <div className="text-[12px] uppercase text-[#77736D]">
-                                  {o.paymentStatus}
+                                  {formatPaymentStatusLabel(o.paymentStatus)}
                                 </div>
                               </div>
 
@@ -1262,18 +1273,21 @@ export const OwnerDashboard: React.FC = () => {
                   <div className="space-y-4 text-[15px]">
                     {[
                       {
-                        label: 'Instant UPI QR',
-                        count: analyticsData.methodCounts.upi,
+                        label: 'Pay Online (Razorpay)',
+                        count: analyticsData.methodCounts.RAZORPAY,
                         color: 'bg-[#596B45]'
                       },
                       {
-                        label: 'Card Terminal',
-                        count: analyticsData.methodCounts.card,
+                        label: 'UPI / Card Terminal',
+                        count: analyticsData.methodCounts.upi + analyticsData.methodCounts.card,
                         color: 'bg-[#B69A63]'
                       },
                       {
                         label: 'Pay at Counter / Cash',
-                        count: analyticsData.methodCounts.counter + analyticsData.methodCounts.cash,
+                        count:
+                          analyticsData.methodCounts.PAY_AT_COUNTER +
+                          analyticsData.methodCounts.counter +
+                          analyticsData.methodCounts.cash,
                         color: 'bg-[#171715]'
                       }
                     ].map((row) => {
@@ -1624,14 +1638,16 @@ export const OwnerDashboard: React.FC = () => {
                 </div>
                 <div className="flex justify-between">
                   <span className="text-[#77736D]">Payment</span>
-                  <span className="font-semibold uppercase text-[#596B45]">
-                    {selectedOrder.paymentStatus} via {selectedOrder.paymentMethod}
+                  <span className="font-semibold text-[#596B45]">
+                    {formatPaymentStatusLabel(selectedOrder.paymentStatus)} · {formatPaymentMethodLabel(selectedOrder.paymentMethod)}
                   </span>
                 </div>
-                {selectedOrder.transactionRef && (
+                {(selectedOrder.razorpayPaymentId || selectedOrder.transactionRef) && (
                   <div className="flex justify-between">
                     <span className="text-[#77736D]">Reference</span>
-                    <span className="font-mono">{selectedOrder.transactionRef}</span>
+                    <span className="font-mono">
+                      {selectedOrder.razorpayPaymentId || selectedOrder.transactionRef}
+                    </span>
                   </div>
                 )}
               </div>
@@ -1655,16 +1671,16 @@ export const OwnerDashboard: React.FC = () => {
               </div>
 
               <div className="flex flex-wrap gap-3">
-                {selectedOrder.paymentStatus !== 'paid' && (
+                {!isPaymentPaid(selectedOrder.paymentStatus) && selectedOrder.paymentMethod !== 'RAZORPAY' && (
                   <button
                     type="button"
                     onClick={() => {
-                      updatePaymentStatus(selectedOrder.id, 'paid', 'counter');
+                      updatePaymentStatus(selectedOrder.id, 'PAID', 'PAY_AT_COUNTER');
                       setSelectedOrder(null);
                     }}
                     className="btn-editorial-primary"
                   >
-                    Mark Paid
+                    Mark Paid at Counter
                   </button>
                 )}
                 {selectedOrder.status === 'pending' && (
