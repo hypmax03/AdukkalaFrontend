@@ -25,9 +25,16 @@ export const MenuDishCard: React.FC<MenuDishCardProps> = ({
   onOpenDetail,
   onRateClick
 }) => {
+  const handleCardClick = (e: React.MouseEvent<HTMLElement>) => {
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('button, a, input, select')) return;
+    onOpenDetail(item);
+  };
+
   return (
     <article
-      className={`group min-w-0 h-full bg-white rounded-2xl md:rounded-xl border border-[#E2DBD0] overflow-hidden flex flex-col shadow-[0_1px_3px_rgba(32,32,30,0.04)] md:shadow-[0_2px_8px_rgba(32,32,30,0.04)] md:hover:shadow-[0_10px_24px_rgba(32,32,30,0.08)] md:hover:-translate-y-0.5 transition-all duration-200 hover:border-[#B69A63] ${
+      onClick={handleCardClick}
+      className={`group cursor-pointer min-w-0 h-full bg-white rounded-2xl md:rounded-xl border border-[#E2DBD0] overflow-hidden flex flex-col shadow-[0_1px_3px_rgba(32,32,30,0.04)] md:shadow-[0_2px_8px_rgba(32,32,30,0.04)] md:hover:shadow-[0_10px_24px_rgba(32,32,30,0.08)] md:hover:-translate-y-0.5 transition-all duration-200 hover:border-[#B69A63] ${
         !item.isAvailable ? 'opacity-70 bg-[#EDE7DC]/45' : ''
       }`}
     >
@@ -81,7 +88,7 @@ export const MenuDishCard: React.FC<MenuDishCardProps> = ({
         <button
           type="button"
           onClick={() => onOpenDetail(item)}
-          className="text-left group/title block w-full md:min-h-[3.6rem]"
+          className="text-left group/title block w-full"
         >
           <h3 className="font-display text-[14px] sm:text-[16px] xl:text-[16.5px] font-semibold text-[#20201E] leading-snug break-words line-clamp-2 group-hover/title:text-[#596B45] transition-colors">
             {item.name}
@@ -92,14 +99,6 @@ export const MenuDishCard: React.FC<MenuDishCardProps> = ({
             </div>
           )}
         </button>
-
-        {item.description && (
-          <div className="hidden md:block md:min-h-[2.35rem]">
-            <p className="text-[12.5px] leading-[1.45] text-[#77736D] line-clamp-2">
-              {item.description}
-            </p>
-          </div>
-        )}
 
         <div className="mt-auto pt-0.5">
           <FoodRatingBadge

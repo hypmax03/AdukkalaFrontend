@@ -68,7 +68,10 @@ export const SwiggyAddButton: React.FC<SwiggyAddButtonProps> = ({
   }
 
   return (
-    <div className={wrapperClass}>
+    <div
+      className={wrapperClass}
+      onClick={(e) => e.stopPropagation()}
+    >
       {quantity > 0 ? (
         <div
           className={`${pillDimensions} px-1.5 rounded-xl bg-white border border-[#1BA672]/55 shadow-[0_4px_14px_rgba(23,23,21,0.14)] text-[#1BA672] font-bold inline-flex items-center justify-between`}

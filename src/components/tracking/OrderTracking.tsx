@@ -71,16 +71,23 @@ export const OrderTracking: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'track' | 'history' | 'profile'>('track');
   const [historyFilter, setHistoryFilter] = useState<'all' | 'active' | 'served' | 'rejected'>('all');
 
-  const currentTableOrders = orders.filter((o) => o.tableNumber === currentTable);
-  const allVisibleOrders = authUser?.role === 'customer'
+  const currentTableOrders = orders.filter(
+    (o) => o.tableNumber === currentTable && o.status !== 'CANCELLED'
+  );
+  const allVisibleOrders = (authUser?.role === 'customer'
     ? Array.from(
         new Map([...myOrders, ...orders].map((o) => [o.id, o])).values()
       ).sort((a, b) => b.createdAt - a.createdAt)
-    : orders;
+    : orders
+  ).filter((o) => o.status !== 'CANCELLED');
   const order: Order | undefined =
     allVisibleOrders.find((o) => o.id === activeOrderId) || currentTableOrders[0] || allVisibleOrders[0];
 
   const [remainingSeconds, setRemainingSeconds] = useState<number>(0);
+  const [cancelConfirmOrder, setCancelConfirmOrder] = useState<Order | null>(null);
+  const [cancelReason, setCancelReason] = useState<string>('');
+  const [cancelError, setCancelError] = useState<string | null>(null);
+  const [isCancellingOrder, setIsCancellingOrder] = useState<boolean>(false);
   const [isEditingModalOpen, setIsEditingModalOpen] = useState<boolean>(false);
   const [editingItems, setEditingItems] = useState<
     { menuItemId: string; name: string; price: number; quantity: number; isVeg: boolean }[]
@@ -310,13 +317,37 @@ export const OrderTracking: React.FC = () => {
     );
   };
 
-  const historySource = authUser?.role === 'customer' ? myOrders : orders;
+  const historySource = (authUser?.role === 'customer' ? myOrders : orders).filter(
+    (o) => o.status !== 'CANCELLED'
+  );
   const filteredHistory = historySource.filter((o) => {
     if (historyFilter === 'active') return o.status !== 'served' && o.status !== 'rejected';
     if (historyFilter === 'served') return o.status === 'served';
     if (historyFilter === 'rejected') return o.status === 'rejected';
     return true;
   });
+
+  const handleOpenCancelConfirm = (targetOrder: Order) => {
+    if (getOrderRemainingSeconds(targetOrder) <= 0) return;
+    setCancelReason('');
+    setCancelError(null);
+    setCancelConfirmOrder(targetOrder);
+  };
+
+  const handleConfirmCancellation = async () => {
+    if (!cancelConfirmOrder || isCancellingOrder) return;
+    setIsCancellingOrder(true);
+    setCancelError(null);
+    const res = await cancelOrder(cancelConfirmOrder.id, cancelReason);
+    setIsCancellingOrder(false);
+    if (res.ok) {
+      setCancelConfirmOrder(null);
+      setCancelReason('');
+      setCancelError(null);
+    } else {
+      setCancelError(res.error || 'Unable to cancel this order.');
+    }
+  };
 
   const statusSteps = [
     { key: 'pending', label: 'Pending', desc: 'Awaiting kitchen' },
@@ -340,7 +371,18 @@ export const OrderTracking: React.FC = () => {
               ? 3
               : 4;
 
-  const isExpired = !order || remainingSeconds <= 0 || order.editingLocked || order.status === 'rejected';
+  const isExpired =
+    !order ||
+    remainingSeconds <= 0 ||
+    order.editingLocked ||
+    order.status === 'rejected' ||
+    order.status === 'CANCELLED';
+  const canCancelActiveOrder = Boolean(
+    order &&
+      !isExpired &&
+      ['pending', 'accepted'].includes(order.status) &&
+      remainingSeconds > 0
+  );
   const progressPercent = Math.max(0, Math.min(100, (remainingSeconds / 120) * 100));
 
   return (
@@ -381,7 +423,7 @@ export const OrderTracking: React.FC = () => {
                 }`}
             >
               <History className="w-4 h-4" />
-              <span>History ({orders.length})</span>
+              <span>History ({historySource.length})</span>
             </button>
             <button
               type="button"
@@ -649,6 +691,19 @@ export const OrderTracking: React.FC = () => {
                       >
                         Order Confirmed · {order.status}
                       </span>
+                      {canCancelActiveOrder && (
+                        <button
+                          type="button"
+                          onClick={() => handleOpenCancelConfirm(order)}
+                          className="inline-flex items-center gap-1.5 text-[13px] font-semibold px-3.5 py-1 rounded-full bg-rose-50 hover:bg-rose-100 text-rose-800 border border-rose-200 transition-colors"
+                        >
+                          <XCircle className="w-3.5 h-3.5" />
+                          <span>
+                            Cancel Order ({Math.floor(remainingSeconds / 60)}:
+                            {String(remainingSeconds % 60).padStart(2, '0')})
+                          </span>
+                        </button>
+                      )}
                     </div>
                     <h2 className="type-card text-[#20201E]">
                       {order.customerName || `Table ${order.tableNumber}`}
@@ -663,7 +718,7 @@ export const OrderTracking: React.FC = () => {
                   </div>
 
                   <div className="flex flex-wrap items-end gap-3">
-                    {orders.length > 1 && (
+                    {allVisibleOrders.length > 1 && (
                       <div className="space-y-1.5">
                         <label
                           htmlFor="track-order-select"
@@ -677,7 +732,7 @@ export const OrderTracking: React.FC = () => {
                           onChange={(e) => setActiveOrderId(e.target.value)}
                           className="text-[15px] bg-[#F7F4EE] border border-[#E2DBD0] rounded-xl px-4 py-3 font-medium text-[#20201E]"
                         >
-                          {orders.map((o) => (
+                          {allVisibleOrders.map((o) => (
                             <option key={o.id} value={o.id}>
                               #{o.id} · Table {o.tableNumber} ({o.status.toUpperCase()})
                             </option>
@@ -783,12 +838,9 @@ export const OrderTracking: React.FC = () => {
                             </button>
                             <button
                               type="button"
-                              onClick={() => {
-                                if (window.confirm('Cancel this entire order?')) {
-                                  cancelOrder(order.id);
-                                }
-                              }}
-                              className="px-6 py-4 rounded-[10px] bg-rose-950/50 hover:bg-rose-900/60 text-rose-200 border border-rose-500/35 font-medium text-[15px] transition-colors"
+                              disabled={!canCancelActiveOrder}
+                              onClick={() => handleOpenCancelConfirm(order)}
+                              className="px-6 py-4 rounded-[10px] bg-rose-950/50 hover:bg-rose-900/60 text-rose-200 border border-rose-500/35 font-medium text-[15px] transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
                             >
                               Cancel Order
                             </button>
@@ -1554,6 +1606,110 @@ export const OrderTracking: React.FC = () => {
               <button type="button" onClick={handleSaveEdits} className="btn-editorial-primary">
                 Confirm &amp; Update Ticket
               </button>
+            </div>
+          </div>
+        </ModalDialog>
+      )}
+
+      {/* 2-Minute Order Cancellation Confirmation Dialog */}
+      {cancelConfirmOrder && (
+        <ModalDialog
+          open={Boolean(cancelConfirmOrder)}
+          onClose={() => {
+            if (!isCancellingOrder) setCancelConfirmOrder(null);
+          }}
+          labelledBy="cancel-order-modal-title"
+          maxWidthClass="max-w-md"
+        >
+          <div className="bg-[#F7F4EE] rounded-2xl border border-[#E2DBD0] shadow-2xl overflow-hidden">
+            <div className="p-5 sm:p-6 bg-[#171715] text-[#F7F4EE] flex items-center justify-between gap-3">
+              <div>
+                <div className="text-[11px] uppercase tracking-[0.16em] text-[#B69A63] font-semibold">
+                  2-Minute Cancellation
+                </div>
+                <h2 id="cancel-order-modal-title" className="font-display text-2xl font-medium mt-0.5">
+                  Cancel Order #{cancelConfirmOrder.id}?
+                </h2>
+              </div>
+              <button
+                type="button"
+                disabled={isCancellingOrder}
+                onClick={() => setCancelConfirmOrder(null)}
+                aria-label="Close cancellation confirmation"
+                className="w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center disabled:opacity-40"
+              >
+                <XCircle className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-5 sm:p-6 space-y-4 text-[14px]">
+              <div className="p-3.5 rounded-xl bg-white border border-[#E2DBD0] space-y-2">
+                <div className="flex justify-between font-semibold text-[#20201E]">
+                  <span>Table {cancelConfirmOrder.tableNumber}</span>
+                  <span className="font-mono text-[#493528]">
+                    ₹{cancelConfirmOrder.total.toFixed(2)}
+                  </span>
+                </div>
+                <div className="text-[13px] text-[#77736D]">
+                  {cancelConfirmOrder.items.map((i) => `${i.quantity}× ${i.name}`).join(' · ')}
+                </div>
+              </div>
+
+              {isPaymentPaid(cancelConfirmOrder.paymentStatus) ? (
+                <div className="p-3.5 rounded-xl bg-purple-50 border border-purple-200 text-purple-900 text-[13px]">
+                  Your verified online payment will be processed or marked for refund automatically—no duplicate charge will be made.
+                </div>
+              ) : (
+                <div className="p-3.5 rounded-xl bg-[#EDE7DC] border border-[#E2DBD0] text-[#493528] text-[13px]">
+                  No payment is required for this order once cancelled.
+                </div>
+              )}
+
+              <div>
+                <label
+                  htmlFor="cancel-order-reason"
+                  className="block text-[13px] font-semibold text-[#20201E] mb-1.5"
+                >
+                  Reason (Optional)
+                </label>
+                <input
+                  id="cancel-order-reason"
+                  type="text"
+                  value={cancelReason}
+                  onChange={(e) => setCancelReason(e.target.value)}
+                  placeholder="e.g. Ordered by mistake, changing selection..."
+                  className="w-full px-3.5 py-2.5 bg-white border border-[#E2DBD0] rounded-xl text-[14px] focus:border-[#596B45] focus:outline-none"
+                />
+              </div>
+
+              {cancelError && (
+                <div
+                  role="alert"
+                  className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-[13px] flex items-center gap-2"
+                >
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{cancelError}</span>
+                </div>
+              )}
+
+              <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2.5 pt-2">
+                <button
+                  type="button"
+                  disabled={isCancellingOrder}
+                  onClick={() => setCancelConfirmOrder(null)}
+                  className="btn-editorial-secondary w-full sm:w-auto"
+                >
+                  Keep Order
+                </button>
+                <button
+                  type="button"
+                  disabled={isCancellingOrder || getOrderRemainingSeconds(cancelConfirmOrder) <= 0}
+                  onClick={() => void handleConfirmCancellation()}
+                  className="px-5 py-3 rounded-xl bg-rose-700 hover:bg-rose-800 text-white font-semibold text-[14px] transition-colors disabled:opacity-50 w-full sm:w-auto"
+                >
+                  {isCancellingOrder ? 'Cancelling...' : 'Yes, Cancel Order'}
+                </button>
+              </div>
             </div>
           </div>
         </ModalDialog>

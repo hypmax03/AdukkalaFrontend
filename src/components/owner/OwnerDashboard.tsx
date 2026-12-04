@@ -150,16 +150,27 @@ export const OwnerDashboard: React.FC = () => {
     setSettingsDraft((prev) => ({ ...prev, ...updater }));
   };
 
-  const totalOrdersCount = orders.length;
+  const activeNonCancelledOrders = orders.filter(
+    (o) => o.status !== 'CANCELLED' && o.status !== 'rejected'
+  );
+  const totalOrdersCount = activeNonCancelledOrders.length;
   const paidOrders = orders.filter((o) => isPaymentPaid(o.paymentStatus));
-  const unpaidOrders = orders.filter((o) => !isPaymentPaid(o.paymentStatus));
+  const unpaidOrders = activeNonCancelledOrders.filter((o) => !isPaymentPaid(o.paymentStatus));
   const totalCollectedRevenue = paidOrders.reduce((sum, o) => sum + o.total, 0);
   const totalUnpaidRevenue = unpaidOrders.reduce((sum, o) => sum + o.total, 0);
   const activeTablesCount = tables.filter((t) =>
-    orders.some((o) => o.tableNumber === t.id && o.status !== 'served' && o.status !== 'rejected')
+    orders.some(
+      (o) =>
+        o.tableNumber === t.id &&
+        o.status !== 'served' &&
+        o.status !== 'rejected' &&
+        o.status !== 'CANCELLED'
+    )
   ).length;
   const avgOrderValue =
-    totalOrdersCount > 0 ? orders.reduce((sum, o) => sum + o.total, 0) / totalOrdersCount : 0;
+    totalOrdersCount > 0
+      ? activeNonCancelledOrders.reduce((sum, o) => sum + o.total, 0) / totalOrdersCount
+      : 0;
 
   const filteredOrders = orders.filter((o) => {
     if (orderPaymentFilter === 'paid' && !isPaymentPaid(o.paymentStatus)) return false;
@@ -327,7 +338,8 @@ export const OwnerDashboard: React.FC = () => {
       preparing: orders.filter((o) => o.status === 'preparing').length,
       ready: orders.filter((o) => o.status === 'ready').length,
       served: orders.filter((o) => o.status === 'served').length,
-      rejected: orders.filter((o) => o.status === 'rejected').length
+      rejected: orders.filter((o) => o.status === 'rejected').length,
+      cancelled: orders.filter((o) => o.status === 'CANCELLED').length
     };
 
     return { methodCounts, totalMethods, topDishes, statusCounts };
@@ -588,10 +600,11 @@ export const OwnerDashboard: React.FC = () => {
                             <td data-label="Payment" className="px-6 py-4">
                               <span
                                 className={`text-[13px] font-semibold px-3 py-1 rounded-full border uppercase ${getPaymentStatusToneClass(
-                                  order.paymentStatus
+                                  order.paymentStatus,
+                                  order.refundStatus
                                 )}`}
                               >
-                                ● {formatPaymentStatusLabel(order.paymentStatus)}
+                                ● {formatPaymentStatusLabel(order.paymentStatus, order.refundStatus)}
                               </span>
                             </td>
                             <td data-label="Action" className="px-6 py-4 text-right">
@@ -653,17 +666,24 @@ export const OwnerDashboard: React.FC = () => {
                         <div className="font-mono text-[19px] font-semibold text-[#493528]">
                           Table Total: ₹
                           {tblOrders
-                            .filter((o) => o.status !== 'rejected')
+                            .filter((o) => o.status !== 'rejected' && o.status !== 'CANCELLED')
                             .reduce((s, o) => s + o.total, 0)
                             .toFixed(2)}
                         </div>
                       </div>
 
                       <div className="space-y-4">
-                        {tblOrders.map((o) => (
+                        {tblOrders.map((o) => {
+                          const isCancelledRecord =
+                            o.status === 'CANCELLED' || o.status === 'rejected';
+                          return (
                           <div
                             key={o.id}
-                            className="p-5 rounded-2xl bg-[#F7F4EE] border border-[#E2DBD0] flex flex-col lg:flex-row lg:items-center justify-between gap-5"
+                            className={`p-5 rounded-2xl border flex flex-col lg:flex-row lg:items-center justify-between gap-5 ${
+                              isCancelledRecord
+                                ? 'bg-rose-50/40 border-rose-200/80'
+                                : 'bg-[#F7F4EE] border-[#E2DBD0]'
+                            }`}
                           >
                             <div className="space-y-2.5 flex-1">
                               <div className="flex items-center gap-2.5 flex-wrap">
@@ -672,7 +692,7 @@ export const OwnerDashboard: React.FC = () => {
                                 </span>
                                 <span
                                   className={`uppercase text-[13px] font-semibold px-3 py-1 rounded-full ${
-                                    o.status === 'rejected'
+                                    isCancelledRecord
                                       ? 'bg-rose-100 text-rose-800'
                                       : o.status === 'pending'
                                       ? 'bg-blue-100 text-blue-900'
@@ -681,6 +701,11 @@ export const OwnerDashboard: React.FC = () => {
                                 >
                                   {o.status}
                                 </span>
+                                {o.refundStatus && o.refundStatus !== 'NONE' && (
+                                  <span className="uppercase text-[12px] font-semibold px-2.5 py-1 rounded-full bg-purple-100 text-purple-800">
+                                    {o.refundStatus === 'PENDING_REFUND' ? 'Refund Pending' : o.refundStatus}
+                                  </span>
+                                )}
                                 <span className="text-[14px] text-[#77736D] font-mono">
                                   {new Date(o.createdAt).toLocaleTimeString()}
                                 </span>
@@ -688,6 +713,11 @@ export const OwnerDashboard: React.FC = () => {
                               <div className="text-[15px] text-[#20201E]">
                                 {o.items.map((i) => `${i.quantity}× ${i.name}`).join(' · ')}
                               </div>
+                              {o.cancellationReason && (
+                                <div className="text-[13px] text-rose-800 bg-rose-50 px-3 py-1.5 rounded-lg border border-rose-200 w-fit">
+                                  <strong>Cancelled Note:</strong> {o.cancellationReason}
+                                </div>
+                              )}
                               {o.specialInstructions && (
                                 <div className="text-[14px] text-[#493528] bg-[#EDE7DC] px-3.5 py-2 rounded-xl border border-[#B69A63]/30 w-fit">
                                   <strong>Instructions:</strong> {o.specialInstructions}
@@ -701,7 +731,7 @@ export const OwnerDashboard: React.FC = () => {
                                   ₹{o.total.toFixed(2)}
                                 </div>
                                 <div className="text-[12px] uppercase text-[#77736D]">
-                                  {formatPaymentStatusLabel(o.paymentStatus)}
+                                  {formatPaymentStatusLabel(o.paymentStatus, o.refundStatus)}
                                 </div>
                               </div>
 
@@ -724,21 +754,27 @@ export const OwnerDashboard: React.FC = () => {
                                 </>
                               )}
 
-                              <select
-                                aria-label={`Update status for order ${o.id}`}
-                                value={o.status}
-                                onChange={(e) =>
-                                  updateOrderStatus(o.id, e.target.value as Order['status'])
-                                }
-                                className="px-3.5 py-2.5 rounded-xl bg-white border border-[#E2DBD0] text-[14px] font-medium text-[#20201E]"
-                              >
-                                <option value="pending">Pending</option>
-                                <option value="accepted">Accepted</option>
-                                <option value="preparing">Preparing</option>
-                                <option value="ready">Ready</option>
-                                <option value="served">Served</option>
-                                <option value="rejected">Rejected</option>
-                              </select>
+                              {!isCancelledRecord ? (
+                                <select
+                                  aria-label={`Update status for order ${o.id}`}
+                                  value={o.status}
+                                  onChange={(e) =>
+                                    updateOrderStatus(o.id, e.target.value as Order['status'])
+                                  }
+                                  className="px-3.5 py-2.5 rounded-xl bg-white border border-[#E2DBD0] text-[14px] font-medium text-[#20201E]"
+                                >
+                                  <option value="pending">Pending</option>
+                                  <option value="accepted">Accepted</option>
+                                  <option value="preparing">Preparing</option>
+                                  <option value="ready">Ready</option>
+                                  <option value="served">Served</option>
+                                  <option value="rejected">Rejected</option>
+                                </select>
+                              ) : (
+                                <span className="px-3.5 py-2 rounded-xl bg-rose-100 text-rose-800 text-[13px] font-semibold">
+                                  Audit Only (Closed)
+                                </span>
+                              )}
 
                               <button
                                 type="button"
@@ -749,7 +785,8 @@ export const OwnerDashboard: React.FC = () => {
                               </button>
                             </div>
                           </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     </section>
                   ))}
@@ -1715,11 +1752,46 @@ export const OwnerDashboard: React.FC = () => {
                   </span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-[#77736D]">Payment</span>
-                  <span className="font-semibold text-[#596B45]">
-                    {formatPaymentStatusLabel(selectedOrder.paymentStatus)} · {formatPaymentMethodLabel(selectedOrder.paymentMethod)}
+                  <span className="text-[#77736D]">Status</span>
+                  <span
+                    className={`font-semibold uppercase ${
+                      selectedOrder.status === 'CANCELLED' || selectedOrder.status === 'rejected'
+                        ? 'text-rose-700'
+                        : 'text-[#596B45]'
+                    }`}
+                  >
+                    {selectedOrder.status}
                   </span>
                 </div>
+                {selectedOrder.cancelledAt && (
+                  <div className="flex justify-between">
+                    <span className="text-[#77736D]">Cancelled At</span>
+                    <span className="font-mono">
+                      {new Date(selectedOrder.cancelledAt).toLocaleString()} ({selectedOrder.cancelledBy || 'customer'})
+                    </span>
+                  </div>
+                )}
+                {selectedOrder.cancellationReason && (
+                  <div className="flex justify-between gap-4">
+                    <span className="text-[#77736D]">Cancellation Reason</span>
+                    <span className="text-right text-rose-800">{selectedOrder.cancellationReason}</span>
+                  </div>
+                )}
+                <div className="flex justify-between">
+                  <span className="text-[#77736D]">Payment</span>
+                  <span className="font-semibold text-[#596B45]">
+                    {formatPaymentStatusLabel(selectedOrder.paymentStatus, selectedOrder.refundStatus)} ·{' '}
+                    {formatPaymentMethodLabel(selectedOrder.paymentMethod)}
+                  </span>
+                </div>
+                {selectedOrder.refundNotes && (
+                  <div className="flex justify-between gap-4">
+                    <span className="text-[#77736D]">Refund Status</span>
+                    <span className="text-right text-purple-800 font-medium">
+                      {selectedOrder.refundNotes}
+                    </span>
+                  </div>
+                )}
                 {(selectedOrder.razorpayPaymentId || selectedOrder.transactionRef) && (
                   <div className="flex justify-between">
                     <span className="text-[#77736D]">Reference</span>
@@ -1749,7 +1821,10 @@ export const OwnerDashboard: React.FC = () => {
               </div>
 
               <div className="flex flex-wrap gap-3">
-                {!isPaymentPaid(selectedOrder.paymentStatus) && selectedOrder.paymentMethod !== 'RAZORPAY' && (
+                {!isPaymentPaid(selectedOrder.paymentStatus) &&
+                  selectedOrder.paymentMethod !== 'RAZORPAY' &&
+                  selectedOrder.status !== 'CANCELLED' &&
+                  selectedOrder.status !== 'rejected' && (
                   <button
                     type="button"
                     onClick={() => {

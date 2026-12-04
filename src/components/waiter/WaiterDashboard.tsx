@@ -46,7 +46,9 @@ export const WaiterDashboard: React.FC = () => {
     }
   };
 
-  const filteredOrders = orders.filter((order) => {
+  const activeKitchenOrders = orders.filter((o) => o.status !== 'CANCELLED');
+
+  const filteredOrders = activeKitchenOrders.filter((order) => {
     if (statusFilter !== 'all' && order.status !== statusFilter) return false;
     if (tableFilter !== 'all' && order.tableNumber !== tableFilter) return false;
     if (paymentFilter === 'paid' && !isPaymentPaid(order.paymentStatus)) return false;
@@ -54,9 +56,11 @@ export const WaiterDashboard: React.FC = () => {
     return true;
   });
 
-  const pendingOrders = orders.filter((o) => o.status === 'pending');
-  const preparingOrders = orders.filter((o) => o.status === 'accepted' || o.status === 'preparing');
-  const readyOrders = orders.filter((o) => o.status === 'ready');
+  const pendingOrders = activeKitchenOrders.filter((o) => o.status === 'pending');
+  const preparingOrders = activeKitchenOrders.filter(
+    (o) => o.status === 'accepted' || o.status === 'preparing'
+  );
+  const readyOrders = activeKitchenOrders.filter((o) => o.status === 'ready');
 
   const ordersByTable = Array.from(
     filteredOrders.reduce((map, ord) => {
@@ -81,6 +85,8 @@ export const WaiterDashboard: React.FC = () => {
         return { label: 'Served', bg: 'bg-[#EDE7DC] text-[#77736D] border-[#E2DBD0]' };
       case 'rejected':
         return { label: 'Rejected', bg: 'bg-rose-50 text-rose-800 border-rose-200' };
+      case 'CANCELLED':
+        return { label: 'Cancelled', bg: 'bg-rose-50 text-rose-800 border-rose-200' };
     }
   };
 
@@ -215,7 +221,7 @@ export const WaiterDashboard: React.FC = () => {
           <div className="space-y-6">
             {ordersByTable.map(([tblNum, tblOrders]) => {
               const tableBill = tblOrders
-                .filter((o) => o.status !== 'rejected')
+                .filter((o) => o.status !== 'rejected' && o.status !== 'CANCELLED')
                 .reduce((sum, o) => sum + o.total, 0);
               return (
                 <section
@@ -442,7 +448,10 @@ export const WaiterDashboard: React.FC = () => {
                         >
                           ● {formatPaymentStatusLabel(order.paymentStatus)}
                         </span>
-                        {!isPaymentPaid(order.paymentStatus) && order.paymentMethod !== 'RAZORPAY' && (
+                        {!isPaymentPaid(order.paymentStatus) &&
+                          order.paymentMethod !== 'RAZORPAY' &&
+                          order.status !== 'CANCELLED' &&
+                          order.status !== 'rejected' && (
                           <button
                             type="button"
                             disabled={busyOrderId === order.id}

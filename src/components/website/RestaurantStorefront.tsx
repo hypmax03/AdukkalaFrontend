@@ -965,7 +965,11 @@ export const RestaurantStorefront: React.FC<RestaurantStorefrontProps> = ({
                   return (
                     <article
                       key={dish.id}
-                      className="bg-[#20201E]/50 border border-white/10 rounded-2xl p-6 sm:p-7 flex flex-col sm:flex-row gap-6 items-start sm:items-center justify-between"
+                      onClick={(e) => {
+                        if ((e.target as HTMLElement).closest('button, a, input, select')) return;
+                        setDetailItem(dish);
+                      }}
+                      className="bg-[#20201E]/50 border border-white/10 rounded-2xl p-6 sm:p-7 flex flex-col sm:flex-row gap-6 items-start sm:items-center justify-between cursor-pointer hover:border-[#B69A63]/50 transition-colors"
                     >
                       <div className="flex items-center gap-5 min-w-0">
                         <button
@@ -1267,7 +1271,11 @@ export const RestaurantStorefront: React.FC<RestaurantStorefrontProps> = ({
                   {customerFavourites.map((item) => (
                     <div
                       key={item.id}
-                      className="py-6 flex flex-col sm:flex-row sm:items-center justify-between gap-5"
+                      onClick={(e) => {
+                        if ((e.target as HTMLElement).closest('button, a, input, select')) return;
+                        setDetailItem(item);
+                      }}
+                      className="py-6 flex flex-col sm:flex-row sm:items-center justify-between gap-5 cursor-pointer"
                     >
                       <div className="flex items-start sm:items-center gap-5 min-w-0">
                         <button

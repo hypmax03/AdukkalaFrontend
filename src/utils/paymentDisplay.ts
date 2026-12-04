@@ -1,4 +1,8 @@
-import type { PaymentMethod, PaymentStatus } from '../types';
+import type { OrderStatus, PaymentMethod, PaymentStatus, RefundStatus } from '../types';
+
+export function isOrderCancelled(status?: OrderStatus | string | null): boolean {
+  return status === 'CANCELLED' || status === 'rejected';
+}
 
 export function isPaymentPaid(status?: PaymentStatus | string | null): boolean {
   return status === 'PAID' || status === 'paid';
@@ -12,8 +16,21 @@ export function isPaymentRefunded(status?: PaymentStatus | string | null): boole
   return status === 'REFUNDED' || status === 'refunded';
 }
 
+export function isPaymentCancelled(status?: PaymentStatus | string | null): boolean {
+  return status === 'CANCELLED';
+}
+
+export function isRefundPending(refundStatus?: RefundStatus | string | null): boolean {
+  return refundStatus === 'PENDING_REFUND';
+}
+
 export function isPaymentPending(status?: PaymentStatus | string | null): boolean {
-  return !isPaymentPaid(status) && !isPaymentFailed(status) && !isPaymentRefunded(status);
+  return (
+    !isPaymentPaid(status) &&
+    !isPaymentFailed(status) &&
+    !isPaymentRefunded(status) &&
+    !isPaymentCancelled(status)
+  );
 }
 
 export function isOnlinePaymentMethod(method?: PaymentMethod | string | null): boolean {
@@ -38,16 +55,30 @@ export function formatPaymentMethodLabel(method?: PaymentMethod | string | null)
   }
 }
 
-export function formatPaymentStatusLabel(status?: PaymentStatus | string | null): string {
-  if (isPaymentPaid(status)) return 'Paid';
-  if (isPaymentFailed(status)) return 'Failed';
+export function formatPaymentStatusLabel(
+  status?: PaymentStatus | string | null,
+  refundStatus?: RefundStatus | string | null
+): string {
+  if (isRefundPending(refundStatus)) return 'Refund Pending';
   if (isPaymentRefunded(status)) return 'Refunded';
+  if (isPaymentPaid(status)) return 'Paid';
+  if (isPaymentCancelled(status)) return 'Cancelled · No Charge';
+  if (isPaymentFailed(status)) return 'Failed';
   return 'Pending';
 }
 
-export function getPaymentStatusToneClass(status?: PaymentStatus | string | null): string {
+export function getPaymentStatusToneClass(
+  status?: PaymentStatus | string | null,
+  refundStatus?: RefundStatus | string | null
+): string {
+  if (isRefundPending(refundStatus)) {
+    return 'bg-purple-50 text-purple-800 border-purple-200';
+  }
   if (isPaymentPaid(status)) {
     return 'bg-[#596B45]/15 text-[#596B45] border-[#596B45]/30';
+  }
+  if (isPaymentCancelled(status)) {
+    return 'bg-[#EDE7DC] text-[#77736D] border-[#E2DBD0]';
   }
   if (isPaymentFailed(status)) {
     return 'bg-rose-100 text-rose-800 border-rose-200';

@@ -1,14 +1,23 @@
-export type OrderStatus = 'pending' | 'accepted' | 'preparing' | 'ready' | 'served' | 'rejected';
+export type OrderStatus =
+  | 'pending'
+  | 'accepted'
+  | 'preparing'
+  | 'ready'
+  | 'served'
+  | 'rejected'
+  | 'CANCELLED';
 export type PaymentStatus =
   | 'PENDING'
   | 'PAID'
   | 'FAILED'
   | 'REFUNDED'
+  | 'CANCELLED'
   | 'paid'
   | 'unpaid'
   | 'pending'
   | 'failed'
   | 'refunded';
+export type RefundStatus = 'NONE' | 'PENDING_REFUND' | 'REFUNDED' | 'FAILED';
 export type PaymentMethod = 'PAY_AT_COUNTER' | 'RAZORPAY' | 'upi' | 'card' | 'cash' | 'counter';
 export type UserRole = 'customer' | 'admin' | 'manager' | 'staff';
 
@@ -153,10 +162,18 @@ export interface Order {
   razorpayOrderId?: string;
   razorpayPaymentId?: string;
   paymentVerifiedAt?: number;
+  cancelledAt?: number;
+  cancelledBy?: string;
+  cancellationReason?: string;
+  refundStatus?: RefundStatus;
+  refundId?: string;
+  refundNotes?: string;
   customerName?: string;
   customerPhone?: string;
   specialInstructions?: string;
   createdAt: number;
+  cancellationDeadline?: number;
+  serverNow?: number;
   editExpiresAt: number;
   editingLocked: boolean;
   history: OrderHistoryEntry[];

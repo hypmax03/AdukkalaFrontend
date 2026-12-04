@@ -162,7 +162,10 @@ interface DemoContextType {
     updatedItems: { menuItemId: string; name: string; price: number; quantity: number; isVeg: boolean }[],
     newInstructions?: string
   ) => Promise<void>;
-  cancelOrder: (orderId: string, reason?: string) => Promise<void>;
+  cancelOrder: (
+    orderId: string,
+    reason?: string
+  ) => Promise<{ ok: boolean; order?: Order; message?: string; error?: string }>;
   updateOrderStatus: (orderId: string, status: OrderStatus) => Promise<void>;
   updatePaymentStatus: (
     orderId: string,
@@ -488,6 +491,7 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const pendingSubmitRef = useRef<boolean>(false);
   const hasBootstrappedRef = useRef<boolean>(false);
   const ordersAbortRef = useRef<AbortController | null>(null);
+  const serverClockOffsetRef = useRef<number>(0);
 
   const dismissToast = useCallback(() => {
     if (toastTimerRef.current) {
@@ -675,6 +679,13 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
     showToast('Session expired. Please log in again.');
   }, [showToast]);
 
+  const syncServerClockFromOrders = useCallback((list: Order[]) => {
+    const sample = list.find((o) => typeof o.serverNow === 'number');
+    if (sample?.serverNow) {
+      serverClockOffsetRef.current = sample.serverNow - Date.now();
+    }
+  }, []);
+
   const refreshMyOrders = useCallback(
     async (userOverride?: AuthUser | null, signal?: AbortSignal) => {
       const activeUser = userOverride !== undefined ? userOverride : authUser;
@@ -684,7 +695,9 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
       try {
         const data = await apiRequest<{ orders: Order[] }>('/api/orders/my', { signal });
-        setMyOrders(data.orders || []);
+        const list = (data.orders || []).filter((o) => o.status !== 'CANCELLED');
+        syncServerClockFromOrders(list);
+        setMyOrders(list);
       } catch (err) {
         if (err instanceof ApiError && err.isAborted) return;
         if (err instanceof ApiError && err.status === 401) {
@@ -692,7 +705,7 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
       }
     },
-    [authUser, handleSessionExpired]
+    [authUser, handleSessionExpired, syncServerClockFromOrders]
   );
 
   const refreshOrders = useCallback(
@@ -710,13 +723,17 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
           const data = await apiRequest<{ orders: Order[] }>('/api/orders', {
             signal: controller.signal
           });
-          setOrders(data.orders || []);
+          const list = data.orders || [];
+          syncServerClockFromOrders(list);
+          setOrders(list);
         } else if (activeTable) {
           const data = await apiRequest<{ orders: Order[] }>(
             `/api/orders/table/${encodeURIComponent(activeTable)}`,
             { signal: controller.signal }
           );
-          setOrders(data.orders || []);
+          const list = (data.orders || []).filter((o) => o.status !== 'CANCELLED');
+          syncServerClockFromOrders(list);
+          setOrders(list);
         } else {
           setOrders([]);
         }
@@ -736,7 +753,7 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
       }
     },
-    [authUser, currentTable, handleSessionExpired, refreshMyOrders]
+    [authUser, currentTable, handleSessionExpired, refreshMyOrders, syncServerClockFromOrders]
   );
 
   const refreshAuth = useCallback(async (signal?: AbortSignal): Promise<AuthUser | null> => {
@@ -1306,6 +1323,9 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const syncSavedOrder = useCallback(
     (savedOrder: Order, tableForOrder?: string) => {
+      if (typeof savedOrder.serverNow === 'number') {
+        serverClockOffsetRef.current = savedOrder.serverNow - Date.now();
+      }
       setOrders((prev) => {
         const filtered = prev.filter((o) => o.id !== savedOrder.id);
         return [savedOrder, ...filtered];
@@ -1503,20 +1523,41 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  const cancelOrder = async (orderId: string) => {
-    const target = orders.find((o) => o.id === orderId);
-    if (!target) return;
+  const cancelOrder = async (
+    orderId: string,
+    reason?: string
+  ): Promise<{ ok: boolean; order?: Order; message?: string; error?: string }> => {
+    const target = orders.find((o) => o.id === orderId) || myOrders.find((o) => o.id === orderId);
     try {
-      const res = await apiRequest<{ order: Order }>(`/api/orders/${orderId}/grace`, {
-        method: 'PATCH',
-        body: JSON.stringify({ token: target.publicToken, cancel: true })
-      });
-      setOrders((prev) => prev.map((o) => (o.id === orderId ? res.order : o)));
-      setMyOrders((prev) => prev.map((o) => (o.id === orderId ? res.order : o)));
+      const res = await apiRequest<{ ok: boolean; message?: string; order: Order }>(
+        `/api/orders/${encodeURIComponent(orderId)}/cancel`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            token: target?.publicToken,
+            ...(reason?.trim() ? { reason: reason.trim() } : {})
+          })
+        }
+      );
+
+      const isOpsUser = Boolean(authUser && ['admin', 'manager', 'staff'].includes(authUser.role));
+      if (isOpsUser) {
+        setOrders((prev) => prev.map((o) => (o.id === orderId ? res.order : o)));
+      } else {
+        setOrders((prev) => prev.filter((o) => o.id !== orderId));
+      }
+      setMyOrders((prev) => prev.filter((o) => o.id !== orderId));
+      setActiveOrderId((prev) => (prev === orderId ? null : prev));
       notifyOrderSync();
-      showToast(`Order #${orderId} cancelled.`);
+
+      const msg = res.message || 'Order cancelled successfully.';
+      showToast(msg);
+      return { ok: true, order: res.order, message: msg };
     } catch (err) {
-      if (err instanceof ApiError) showToast(err.message);
+      const message =
+        err instanceof Error && err.message.trim() ? err.message : 'Unable to cancel order.';
+      showToast(message);
+      return { ok: false, error: message };
     }
   };
 
@@ -1553,11 +1594,21 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  const getOrderRemainingSeconds = (order: Order): number => {
-    if (order.editingLocked) return 0;
-    const diff = Math.floor((order.editExpiresAt - Date.now()) / 1000);
+  const getOrderRemainingSeconds = useCallback((order: Order): number => {
+    if (
+      order.editingLocked ||
+      order.status === 'CANCELLED' ||
+      order.status === 'rejected' ||
+      !['pending', 'accepted'].includes(order.status)
+    ) {
+      return 0;
+    }
+    const deadlineMs =
+      order.cancellationDeadline ?? (order.createdAt ? order.createdAt + 120 * 1000 : order.editExpiresAt);
+    const serverNowEstimate = Date.now() + serverClockOffsetRef.current;
+    const diff = Math.floor((deadlineMs - serverNowEstimate) / 1000);
     return diff > 0 ? diff : 0;
-  };
+  }, []);
 
   const updateWebsiteConfig = async (updates: Partial<WebsiteConfig>): Promise<ActionResult> => {
     try {

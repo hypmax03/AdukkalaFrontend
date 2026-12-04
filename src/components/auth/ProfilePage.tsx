@@ -33,6 +33,7 @@ function statusBadgeClass(status: OrderStatus): string {
     case 'served':
       return 'bg-[#EDE7DC] text-[#77736D] border-[#E2DBD0]';
     case 'rejected':
+    case 'CANCELLED':
       return 'bg-rose-50 text-rose-800 border-rose-200';
   }
 }
@@ -72,6 +73,7 @@ export const ProfilePage: React.FC = () => {
 
   const permitted = getPermittedRouteForRole(authUser.role);
   const isOperations = ['admin', 'manager', 'staff'].includes(authUser.role);
+  const visibleMyOrders = myOrders.filter((o) => o.status !== 'CANCELLED');
 
   return (
     <div className="min-h-[calc(100vh-80px)] bg-[#F7F4EE] text-[#20201E] py-10 sm:py-16">
@@ -198,7 +200,7 @@ export const ProfilePage: React.FC = () => {
                   </button>
                 </div>
 
-                {myOrders.length === 0 ? (
+                {visibleMyOrders.length === 0 ? (
                   <div className="py-10 text-center space-y-4">
                     <div className="w-12 h-12 rounded-2xl bg-[#F7F4EE] border border-[#E2DBD0] flex items-center justify-center mx-auto text-[#596B45]">
                       <ShoppingBag className="w-6 h-6" />
@@ -222,7 +224,7 @@ export const ProfilePage: React.FC = () => {
                   </div>
                 ) : (
                   <div className="space-y-3">
-                    {myOrders.map((ord) => (
+                    {visibleMyOrders.map((ord) => (
                       <div
                         key={ord.id}
                         className="p-4 rounded-xl bg-[#F7F4EE] border border-[#E2DBD0] flex flex-col sm:flex-row sm:items-center justify-between gap-3"

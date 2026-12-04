@@ -200,14 +200,20 @@ export const PaymentManager: React.FC<PaymentManagerProps> = ({ embedded = false
                       <td data-label="Status" className="px-6 py-4">
                         <span
                           className={`text-[13px] font-semibold px-3 py-1 rounded-full border uppercase ${getPaymentStatusToneClass(
-                            order.paymentStatus
+                            order.paymentStatus,
+                            order.refundStatus
                           )}`}
                         >
-                          ● {formatPaymentStatusLabel(order.paymentStatus)}
+                          ● {formatPaymentStatusLabel(order.paymentStatus, order.refundStatus)}
                         </span>
                       </td>
                       <td data-label="Action" className="px-6 py-4 text-right">
-                        {order.paymentMethod === 'RAZORPAY' && !isPaymentPaid(order.paymentStatus) ? (
+                        {(order.status === 'CANCELLED' || order.status === 'rejected') &&
+                        !isPaymentPaid(order.paymentStatus) ? (
+                          <span className="text-[12px] text-[#77736D] font-medium">
+                            {order.paymentStatus === 'REFUNDED' ? 'Refunded' : 'Cancelled (No Charge)'}
+                          </span>
+                        ) : order.paymentMethod === 'RAZORPAY' && !isPaymentPaid(order.paymentStatus) ? (
                           <span className="text-[12px] text-[#77736D] font-medium">
                             Awaiting Razorpay
                           </span>
@@ -266,7 +272,10 @@ export const PaymentManager: React.FC<PaymentManagerProps> = ({ embedded = false
               </div>
 
               <div className="space-y-3">
-                {settlementOrder.paymentMethod !== 'RAZORPAY' && !isPaymentPaid(settlementOrder.paymentStatus) && (
+                {settlementOrder.paymentMethod !== 'RAZORPAY' &&
+                  !isPaymentPaid(settlementOrder.paymentStatus) &&
+                  settlementOrder.status !== 'CANCELLED' &&
+                  settlementOrder.status !== 'rejected' && (
                   <>
                     <button
                       type="button"

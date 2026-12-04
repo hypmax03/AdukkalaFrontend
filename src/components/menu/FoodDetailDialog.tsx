@@ -191,7 +191,13 @@ export const FoodDetailDialog: React.FC<FoodDetailDialogProps> = ({
               </div>
             </div>
 
-            <p className="type-body text-[#77736D]">{item.description}</p>
+            {item.description?.trim() && (
+              <div className="space-y-1.5">
+                <p className="type-body text-[#57534E] leading-relaxed">
+                  {item.description.trim()}
+                </p>
+              </div>
+            )}
 
             {item.isAvailable && (
               <div className="space-y-5 bg-[#EDE7DC]/65 p-6 sm:p-7 rounded-2xl border border-[#E2DBD0]">

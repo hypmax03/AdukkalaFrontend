@@ -144,7 +144,9 @@ export const DemoHeader: React.FC = () => {
   );
 
   const incomingCount = orders.filter((o) => o.status === 'pending').length;
-  const activeOrder = orders.find((o) => o.id === activeOrderId);
+  const activeOrder = orders.find(
+    (o) => o.id === activeOrderId && o.status !== 'CANCELLED' && o.status !== 'rejected'
+  );
   const remainingSeconds = activeOrder ? getOrderRemainingSeconds(activeOrder) : 0;
   const cartCount = cart.reduce((sum, item) => sum + item.quantity, 0);
   const tableDisplayLabel = formatTableLabel(currentTable);
@@ -417,7 +419,9 @@ export const DemoHeader: React.FC = () => {
                   <>
                     <input
                       ref={desktopSearchInputRef}
-                      type="search"
+                      type="text"
+                      inputMode="search"
+                      enterKeyHint="search"
                       value={requestedSearchQuery || ''}
                       onChange={(e) => handleHeaderSearchChange(e.target.value)}
                       placeholder="Search dishes..."
@@ -657,7 +661,9 @@ export const DemoHeader: React.FC = () => {
               <Search className="w-4 h-4 text-[#B69A63] shrink-0" />
               <input
                 ref={mobileSearchInputRef}
-                type="search"
+                type="text"
+                inputMode="search"
+                enterKeyHint="search"
                 value={requestedSearchQuery || ''}
                 onChange={(e) => handleHeaderSearchChange(e.target.value)}
                 placeholder="Search biryani, appam, sadya..."

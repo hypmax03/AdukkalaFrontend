@@ -19,7 +19,8 @@ const STATUS_STYLE: Record<Order['status'], string> = {
   preparing: 'bg-amber-50 text-amber-900 border-amber-200',
   ready: 'bg-[#596B45]/15 text-[#596B45] border-[#596B45]/30',
   served: 'bg-[#EDE7DC] text-[#77736D] border-[#E2DBD0]',
-  rejected: 'bg-rose-50 text-rose-800 border-rose-200'
+  rejected: 'bg-rose-50 text-rose-800 border-rose-200',
+  CANCELLED: 'bg-rose-50 text-rose-800 border-rose-200'
 };
 
 export const MyTableOrdersDialog: React.FC<MyTableOrdersDialogProps> = ({
@@ -30,7 +31,8 @@ export const MyTableOrdersDialog: React.FC<MyTableOrdersDialogProps> = ({
   onTrackOrder
 }) => {
   const tableLabel = formatTableLabel(currentTable);
-  const activeOrders = tableOrders.filter((o) => o.status !== 'rejected');
+  const visibleTableOrders = tableOrders.filter((o) => o.status !== 'CANCELLED');
+  const activeOrders = visibleTableOrders.filter((o) => o.status !== 'rejected');
   const combinedTotal = activeOrders.reduce((sum, o) => sum + o.total, 0);
   const totalDishes = activeOrders.reduce(
     (sum, o) => sum + o.items.reduce((s, it) => s + it.quantity, 0),
@@ -66,7 +68,7 @@ export const MyTableOrdersDialog: React.FC<MyTableOrdersDialogProps> = ({
         </div>
 
         <div className="p-4 sm:p-7 overflow-y-auto space-y-4 flex-1">
-          {tableOrders.length === 0 ? (
+          {visibleTableOrders.length === 0 ? (
             <div className="text-center py-10 space-y-3">
               <ClipboardList className="w-11 h-11 text-[#B69A63] mx-auto opacity-70" />
               <div className="font-display text-2xl text-[#20201E]">
@@ -97,7 +99,7 @@ export const MyTableOrdersDialog: React.FC<MyTableOrdersDialogProps> = ({
                 </div>
               </div>
 
-              {tableOrders.map((ord) => (
+              {visibleTableOrders.map((ord) => (
                 <div
                   key={ord.id}
                   className="p-4 sm:p-5 bg-white rounded-2xl border border-[#E2DBD0] space-y-3"

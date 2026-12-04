@@ -280,7 +280,11 @@ export const MobileHomeStorefront: React.FC<MobileHomeStorefrontProps> = ({
                 return (
                   <article
                     key={dish.id}
-                    className="w-[152px] shrink-0 bg-white rounded-2xl border border-[#E2DBD0] p-2.5 flex flex-col justify-between gap-2"
+                    onClick={(e) => {
+                      if ((e.target as HTMLElement).closest('button, a, input, select')) return;
+                      onOpenDetail(dish);
+                    }}
+                    className="w-[152px] shrink-0 bg-white rounded-2xl border border-[#E2DBD0] p-2.5 flex flex-col justify-between gap-2 cursor-pointer"
                   >
                     <div>
                       <div className="flex flex-col items-center pb-1">
@@ -346,7 +350,13 @@ export const MobileHomeStorefront: React.FC<MobileHomeStorefrontProps> = ({
           {specialHighlight && (
             <section className="space-y-3">
               <h2 className="font-display text-[18px] font-semibold text-[#20201E]">Today’s Special</h2>
-              <div className="bg-white rounded-2xl border border-[#E2DBD0] p-3.5 flex items-center gap-3.5">
+              <div
+                onClick={(e) => {
+                  if ((e.target as HTMLElement).closest('button, a, input, select')) return;
+                  onOpenDetail(specialHighlight);
+                }}
+                className="bg-white rounded-2xl border border-[#E2DBD0] p-3.5 flex items-center gap-3.5 cursor-pointer"
+              >
                 <button
                   type="button"
                   onClick={() => onOpenDetail(specialHighlight)}
@@ -425,7 +435,11 @@ export const MobileHomeStorefront: React.FC<MobileHomeStorefrontProps> = ({
                 return (
                   <div
                     key={dish.id}
-                    className="bg-white rounded-2xl border border-[#E2DBD0] p-3.5 flex items-start justify-between gap-3.5"
+                    onClick={(e) => {
+                      if ((e.target as HTMLElement).closest('button, a, input, select')) return;
+                      onOpenDetail(dish);
+                    }}
+                    className="bg-white rounded-2xl border border-[#E2DBD0] p-3.5 flex items-start justify-between gap-3.5 cursor-pointer"
                   >
                     <div className="min-w-0 flex-1 space-y-1.5">
                       <div className="flex items-center gap-1.5">
