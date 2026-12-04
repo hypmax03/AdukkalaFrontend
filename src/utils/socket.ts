@@ -1,0 +1,149 @@
+import { io, type Socket } from 'socket.io-client';
+import type {
+  FoodReviewRecord,
+  MenuItem,
+  Order,
+  TableInfo,
+  WebsiteConfig
+} from '../types';
+import { getAuthToken, getRawApiBaseUrl } from './api';
+
+export type SocketConnectionState =
+  | 'disconnected'
+  | 'connecting'
+  | 'connected'
+  | 'reconnecting';
+
+export interface OrderRealtimePayload {
+  eventId?: string;
+  emittedAt?: number;
+  order: Order;
+  status?: Order['status'];
+}
+
+export interface RatingUpdatedPayload {
+  eventId?: string;
+  emittedAt?: number;
+  foodItemId: string;
+  averageRating: number;
+  ratingCount: number;
+}
+
+export interface ReviewSubmittedPayload {
+  eventId?: string;
+  emittedAt?: number;
+  updatedExisting?: boolean;
+  review: FoodReviewRecord;
+  summary: {
+    foodItemId: string;
+    averageRating: number;
+    ratingCount: number;
+  };
+}
+
+export interface ReviewDeletedPayload {
+  eventId?: string;
+  emittedAt?: number;
+  deletedId: string;
+  summary: {
+    foodItemId: string;
+    averageRating: number;
+    ratingCount: number;
+  };
+}
+
+export interface MenuUpdatedPayload {
+  eventId?: string;
+  emittedAt?: number;
+  action?: string;
+  item?: MenuItem;
+  itemId?: string;
+}
+
+export interface TableUpdatedPayload {
+  eventId?: string;
+  emittedAt?: number;
+  table: TableInfo;
+}
+
+export interface SettingsUpdatedPayload {
+  eventId?: string;
+  emittedAt?: number;
+  websiteConfig: WebsiteConfig;
+}
+
+export function resolveSocketServerUrl(): string {
+  const apiBase = getRawApiBaseUrl();
+  if (!apiBase) {
+    return typeof window !== 'undefined' ? window.location.origin : '';
+  }
+  return apiBase.replace(/\/api$/i, '');
+}
+
+let socketSingleton: Socket | null = null;
+const subscribedOrders = new Map<string, string | undefined>();
+
+export function getOrCreateSocket(): Socket {
+  if (socketSingleton) {
+    return socketSingleton;
+  }
+
+  const url = resolveSocketServerUrl();
+  socketSingleton = io(url || undefined, {
+    withCredentials: true,
+    transports: ['websocket', 'polling'],
+    autoConnect: false,
+    reconnection: true,
+    reconnectionAttempts: Infinity,
+    reconnectionDelay: 1000,
+    reconnectionDelayMax: 10000,
+    auth: (cb) => {
+      cb({ token: getAuthToken() || undefined });
+    }
+  });
+
+  return socketSingleton;
+}
+
+export function connectSocket(): Socket {
+  const socket = getOrCreateSocket();
+  if (!socket.connected) {
+    socket.connect();
+  }
+  return socket;
+}
+
+export function refreshSocketAuthSession(): Socket {
+  const socket = getOrCreateSocket();
+  if (socket.connected) {
+    socket.disconnect();
+  }
+  socket.connect();
+  return socket;
+}
+
+export function disconnectSocket(): void {
+  subscribedOrders.clear();
+  if (socketSingleton) {
+    socketSingleton.disconnect();
+  }
+}
+
+export function isSocketConnected(): boolean {
+  return Boolean(socketSingleton?.connected);
+}
+
+export function subscribeToOrderRoom(orderId: string, token?: string): void {
+  if (!orderId) return;
+  subscribedOrders.set(orderId, token);
+  if (socketSingleton?.connected) {
+    socketSingleton.emit('order:subscribe', { orderId, token });
+  }
+}
+
+export function resubscribeTrackedOrders(): void {
+  if (!socketSingleton?.connected || subscribedOrders.size === 0) return;
+  for (const [orderId, token] of subscribedOrders.entries()) {
+    socketSingleton.emit('order:subscribe', { orderId, token });
+  }
+}

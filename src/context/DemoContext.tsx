@@ -25,6 +25,22 @@ import {
   INITIAL_WEBSITE_CONFIG
 } from '../data/initialData';
 import { apiRequest, ApiError, setAuthToken } from '../utils/api';
+import {
+  connectSocket,
+  getOrCreateSocket,
+  isSocketConnected,
+  refreshSocketAuthSession,
+  resubscribeTrackedOrders,
+  subscribeToOrderRoom,
+  type MenuUpdatedPayload,
+  type OrderRealtimePayload,
+  type RatingUpdatedPayload,
+  type ReviewDeletedPayload,
+  type ReviewSubmittedPayload,
+  type SettingsUpdatedPayload,
+  type SocketConnectionState,
+  type TableUpdatedPayload
+} from '../utils/socket';
 
 interface ActionResult {
   ok: boolean;
@@ -200,6 +216,7 @@ interface DemoContextType {
   }>;
 
   // Utilities & Notifications
+  socketStatus: SocketConnectionState;
   resetDemoData: () => void;
   toastMessage: string | null;
   showToast: (msg: string) => void;
@@ -487,11 +504,29 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
   >(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [notificationPopup, setNotificationPopup] = useState<NotificationPopup | null>(null);
+  const [socketStatus, setSocketStatus] = useState<SocketConnectionState>('disconnected');
   const toastTimerRef = useRef<number | null>(null);
   const pendingSubmitRef = useRef<boolean>(false);
   const hasBootstrappedRef = useRef<boolean>(false);
   const ordersAbortRef = useRef<AbortController | null>(null);
   const serverClockOffsetRef = useRef<number>(0);
+  const processedEventIdsRef = useRef<Set<string>>(new Set());
+  const wasSocketDisconnectedRef = useRef<boolean>(false);
+  const authUserRef = useRef<AuthUser | null>(null);
+  const currentTableRef = useRef<string>('');
+  const activeOrderIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    authUserRef.current = authUser;
+  }, [authUser]);
+
+  useEffect(() => {
+    currentTableRef.current = currentTable;
+  }, [currentTable]);
+
+  useEffect(() => {
+    activeOrderIdRef.current = activeOrderId;
+  }, [activeOrderId]);
 
   const dismissToast = useCallback(() => {
     if (toastTimerRef.current) {
@@ -676,6 +711,7 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setStaffUsers([]);
     setFoodReviews([]);
     setPathRoleOverride(null);
+    refreshSocketAuthSession();
     showToast('Session expired. Please log in again.');
   }, [showToast]);
 
@@ -770,6 +806,32 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, []);
 
+  const refreshMenuCatalog = useCallback(async (signal?: AbortSignal) => {
+    try {
+      const menuRes = await apiRequest<{ categories: CategoryInfo[]; items: MenuItem[] }>('/api/menu', {
+        signal
+      });
+      if (Array.isArray(menuRes.categories)) {
+        setCategories(menuRes.categories);
+      }
+      if (Array.isArray(menuRes.items)) {
+        setMenuItems(menuRes.items);
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }, []);
+
+  const loadFoodReviews = useCallback(async () => {
+    try {
+      const res = await apiRequest<{ reviews: FoodReviewRecord[] }>('/api/ratings');
+      setFoodReviews(res.reviews || []);
+    } catch (err) {
+      if (err instanceof ApiError) showToast(err.message);
+    }
+  }, [showToast]);
+
   // Initial hydrate from MongoDB API (runs once per provider mount; never re-fires on table/auth changes)
   useEffect(() => {
     if (hasBootstrappedRef.current) return;
@@ -819,6 +881,7 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setMyRatings(myRatingsRes.ratings);
       }
       await refreshOrders(meUser);
+      connectSocket();
     })();
 
     return () => {
@@ -829,14 +892,246 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Real-time refresh when tab is visible (4.5s poll + BroadcastChannel + visibility focus sync)
+  // Subscribe tracked/active orders to verified Socket.IO order rooms
   useEffect(() => {
+    const combined = [...orders, ...myOrders];
+    for (const ord of combined) {
+      if (ord.id && ord.status !== 'CANCELLED') {
+        subscribeToOrderRoom(ord.id, ord.publicToken);
+      }
+    }
+  }, [orders, myOrders]);
+
+  // Real-time Socket.IO event listeners + reconnect state recovery + tab fallback sync
+  useEffect(() => {
+    const socket = getOrCreateSocket();
+
+    const markEventSeen = (eventId?: string): boolean => {
+      if (!eventId) return false;
+      const seen = processedEventIdsRef.current;
+      if (seen.has(eventId)) return true;
+      seen.add(eventId);
+      if (seen.size > 250) {
+        const first = seen.values().next().value;
+        if (first) seen.delete(first);
+      }
+      return false;
+    };
+
+    const upsertOrderRecord = (list: Order[], incoming: Order): Order[] => {
+      const existing = list.find((o) => o.id === incoming.id);
+      if (existing) {
+        const existingHistLen = existing.history?.length ?? 0;
+        const incomingHistLen = incoming.history?.length ?? 0;
+        if (incomingHistLen < existingHistLen && incoming.status === existing.status) {
+          return list;
+        }
+        return list.map((o) => (o.id === incoming.id ? incoming : o));
+      }
+      return [incoming, ...list].sort((a, b) => b.createdAt - a.createdAt);
+    };
+
+    const onConnect = () => {
+      setSocketStatus('connected');
+      resubscribeTrackedOrders();
+      if (wasSocketDisconnectedRef.current) {
+        wasSocketDisconnectedRef.current = false;
+        void refreshOrders(authUserRef.current, currentTableRef.current);
+        void refreshMenuCatalog();
+        if (
+          authUserRef.current &&
+          (authUserRef.current.role === 'admin' || authUserRef.current.role === 'manager')
+        ) {
+          void loadFoodReviews();
+        }
+      }
+    };
+
+    const onDisconnect = () => {
+      wasSocketDisconnectedRef.current = true;
+      setSocketStatus('disconnected');
+    };
+
+    const onReconnectAttempt = () => {
+      wasSocketDisconnectedRef.current = true;
+      setSocketStatus('reconnecting');
+    };
+
+    const onConnectError = () => {
+      wasSocketDisconnectedRef.current = true;
+      setSocketStatus('disconnected');
+    };
+
+    const handleOrderUpsertEvent = (
+      eventName: 'order:created' | 'order:updated' | 'order:status_changed' | 'order:payment_updated',
+      payload: OrderRealtimePayload
+    ) => {
+      if (!payload?.order || markEventSeen(payload.eventId)) return;
+      const incoming = payload.order;
+      if (typeof incoming.serverNow === 'number') {
+        serverClockOffsetRef.current = incoming.serverNow - Date.now();
+      }
+
+      const activeUser = authUserRef.current;
+      const isOps = Boolean(activeUser && ['admin', 'manager', 'staff'].includes(activeUser.role));
+
+      if (isOps) {
+        setOrders((prev) => {
+          const alreadyKnown = prev.some((o) => o.id === incoming.id);
+          if (eventName === 'order:created' && !alreadyKnown) {
+            showToast(`New order #${incoming.id} · Table ${incoming.tableNumber}`);
+          }
+          return upsertOrderRecord(prev, incoming);
+        });
+        return;
+      }
+
+      if (incoming.status !== 'CANCELLED') {
+        setOrders((prev) => {
+          const relevant =
+            incoming.tableNumber === currentTableRef.current ||
+            prev.some((o) => o.id === incoming.id) ||
+            activeOrderIdRef.current === incoming.id;
+          return relevant ? upsertOrderRecord(prev, incoming) : prev;
+        });
+        if (activeUser) {
+          setMyOrders((prev) => upsertOrderRecord(prev, incoming));
+        }
+      }
+    };
+
+    const onOrderCreated = (payload: OrderRealtimePayload) =>
+      handleOrderUpsertEvent('order:created', payload);
+    const onOrderUpdated = (payload: OrderRealtimePayload) =>
+      handleOrderUpsertEvent('order:updated', payload);
+    const onOrderStatusChanged = (payload: OrderRealtimePayload) =>
+      handleOrderUpsertEvent('order:status_changed', payload);
+    const onOrderPaymentUpdated = (payload: OrderRealtimePayload) =>
+      handleOrderUpsertEvent('order:payment_updated', payload);
+
+    const onOrderCancelled = (payload: OrderRealtimePayload) => {
+      if (!payload?.order || markEventSeen(payload.eventId)) return;
+      const cancelled = payload.order;
+      const activeUser = authUserRef.current;
+      const isOps = Boolean(activeUser && ['admin', 'manager', 'staff'].includes(activeUser.role));
+
+      if (isOps) {
+        setOrders((prev) => upsertOrderRecord(prev, cancelled));
+        showToast(`Order #${cancelled.id} cancelled by customer.`);
+      } else {
+        setOrders((prev) => prev.filter((o) => o.id !== cancelled.id));
+        setMyOrders((prev) => prev.filter((o) => o.id !== cancelled.id));
+        setActiveOrderId((prev) => (prev === cancelled.id ? null : prev));
+      }
+    };
+
+    const onRatingUpdated = (payload: RatingUpdatedPayload) => {
+      if (!payload?.foodItemId || markEventSeen(payload.eventId)) return;
+      setMenuItems((prev) =>
+        prev.map((m) =>
+          m.id === payload.foodItemId
+            ? {
+                ...m,
+                averageRating: payload.averageRating,
+                ratingCount: payload.ratingCount
+              }
+            : m
+        )
+      );
+    };
+
+    const onReviewSubmitted = (payload: ReviewSubmittedPayload) => {
+      if (!payload?.review || markEventSeen(payload.eventId)) return;
+      setFoodReviews((prev) => {
+        const filtered = prev.filter((r) => r.id !== payload.review.id);
+        return [payload.review, ...filtered];
+      });
+      if (payload.summary?.foodItemId) {
+        setMenuItems((prev) =>
+          prev.map((m) =>
+            m.id === payload.summary.foodItemId
+              ? {
+                  ...m,
+                  averageRating: payload.summary.averageRating,
+                  ratingCount: payload.summary.ratingCount
+                }
+              : m
+          )
+        );
+      }
+    };
+
+    const onReviewDeleted = (payload: ReviewDeletedPayload) => {
+      if (!payload?.deletedId || markEventSeen(payload.eventId)) return;
+      setFoodReviews((prev) => prev.filter((r) => r.id !== payload.deletedId));
+      if (payload.summary?.foodItemId) {
+        setMenuItems((prev) =>
+          prev.map((m) =>
+            m.id === payload.summary.foodItemId
+              ? {
+                  ...m,
+                  averageRating: payload.summary.averageRating,
+                  ratingCount: payload.summary.ratingCount
+                }
+              : m
+          )
+        );
+      }
+    };
+
+    const onMenuUpdated = (payload: MenuUpdatedPayload) => {
+      if (markEventSeen(payload?.eventId)) return;
+      if (payload?.action === 'item_updated' && payload.item) {
+        setMenuItems((prev) => prev.map((m) => (m.id === payload.item!.id ? payload.item! : m)));
+        return;
+      }
+      if (payload?.action === 'item_created' && payload.item) {
+        setMenuItems((prev) =>
+          prev.some((m) => m.id === payload.item!.id) ? prev : [...prev, payload.item!]
+        );
+        return;
+      }
+      if (payload?.action === 'item_deleted' && payload.itemId) {
+        setMenuItems((prev) => prev.filter((m) => m.id !== payload.itemId));
+        return;
+      }
+      void refreshMenuCatalog();
+    };
+
+    const onTableUpdated = (payload: TableUpdatedPayload) => {
+      if (!payload?.table || markEventSeen(payload.eventId)) return;
+      setTables((prev) =>
+        prev.map((t) => (t.id === payload.table.id ? { ...t, ...payload.table } : t))
+      );
+    };
+
+    const onSettingsUpdated = (payload: SettingsUpdatedPayload) => {
+      if (!payload?.websiteConfig || markEventSeen(payload.eventId)) return;
+      setWebsiteConfig((prev) => ({ ...prev, ...payload.websiteConfig }));
+    };
+
+    socket.on('connect', onConnect);
+    socket.on('disconnect', onDisconnect);
+    socket.io.on('reconnect_attempt', onReconnectAttempt);
+    socket.on('connect_error', onConnectError);
+    socket.on('order:created', onOrderCreated);
+    socket.on('order:updated', onOrderUpdated);
+    socket.on('order:status_changed', onOrderStatusChanged);
+    socket.on('order:payment_updated', onOrderPaymentUpdated);
+    socket.on('order:cancelled', onOrderCancelled);
+    socket.on('rating:updated', onRatingUpdated);
+    socket.on('review:submitted', onReviewSubmitted);
+    socket.on('review:deleted', onReviewDeleted);
+    socket.on('menu:updated', onMenuUpdated);
+    socket.on('table:updated', onTableUpdated);
+    socket.on('settings:updated', onSettingsUpdated);
+
     const channel =
       typeof window !== 'undefined' && 'BroadcastChannel' in window
         ? new BroadcastChannel('adukkala_orders_channel')
         : null;
 
-    const shouldPollOrders = () =>
+    const shouldResyncOrders = () =>
       Boolean(authUser || activeWorkspace === 'tracking' || activeWorkspace === 'landing');
 
     const handleBroadcast = (ev: MessageEvent) => {
@@ -847,7 +1142,10 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
     channel?.addEventListener('message', handleBroadcast);
 
     const handleVisibility = () => {
-      if (typeof document !== 'undefined' && !document.hidden && shouldPollOrders()) {
+      if (typeof document !== 'undefined' && !document.hidden && shouldResyncOrders()) {
+        if (!isSocketConnected()) {
+          connectSocket();
+        }
         void refreshOrders();
       }
     };
@@ -855,14 +1153,30 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
       document.addEventListener('visibilitychange', handleVisibility);
     }
 
+    // Fallback safety sync only when Socket.IO is temporarily disconnected
     const timer = setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return;
-      if (shouldPollOrders()) {
+      if (!isSocketConnected() && shouldResyncOrders()) {
         void refreshOrders();
       }
-    }, 4500);
+    }, 15000);
 
     return () => {
+      socket.off('connect', onConnect);
+      socket.off('disconnect', onDisconnect);
+      socket.io.off('reconnect_attempt', onReconnectAttempt);
+      socket.off('connect_error', onConnectError);
+      socket.off('order:created', onOrderCreated);
+      socket.off('order:updated', onOrderUpdated);
+      socket.off('order:status_changed', onOrderStatusChanged);
+      socket.off('order:payment_updated', onOrderPaymentUpdated);
+      socket.off('order:cancelled', onOrderCancelled);
+      socket.off('rating:updated', onRatingUpdated);
+      socket.off('review:submitted', onReviewSubmitted);
+      socket.off('review:deleted', onReviewDeleted);
+      socket.off('menu:updated', onMenuUpdated);
+      socket.off('table:updated', onTableUpdated);
+      socket.off('settings:updated', onSettingsUpdated);
       clearInterval(timer);
       channel?.removeEventListener('message', handleBroadcast);
       channel?.close();
@@ -870,7 +1184,7 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
         document.removeEventListener('visibilitychange', handleVisibility);
       }
     };
-  }, [authUser, activeWorkspace, refreshOrders]);
+  }, [authUser, activeWorkspace, loadFoodReviews, refreshMenuCatalog, refreshOrders, showToast]);
 
   const notifyOrderSync = useCallback(() => {
     if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
@@ -897,6 +1211,7 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const completeAuthenticatedSession = async (user: AuthUser, greetingVerb = 'Signed in') => {
     setAuthUser(user);
     setAuthLoading(false);
+    refreshSocketAuthSession();
     await refreshOrders(user);
 
     // Navigate to intended path if authorized, otherwise user's permitted dashboard/profile
@@ -992,6 +1307,7 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setPathRoleOverride(null);
     setRequestedWorkspace('login');
     syncBrowserUrl('login', 'overview');
+    refreshSocketAuthSession();
     await refreshOrders(null);
     showToast('Logged out successfully.');
   };
@@ -1343,6 +1659,7 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
           prev.map((t) => (t.id === tId ? { ...t, currentOrderId: savedOrder.id } : t))
         );
       }
+      subscribeToOrderRoom(savedOrder.id, savedOrder.publicToken);
       notifyOrderSync();
     },
     [authUser, notifyOrderSync]
@@ -1634,15 +1951,6 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
     });
   };
 
-  const loadFoodReviews = useCallback(async () => {
-    try {
-      const res = await apiRequest<{ reviews: FoodReviewRecord[] }>('/api/ratings');
-      setFoodReviews(res.reviews || []);
-    } catch (err) {
-      if (err instanceof ApiError) showToast(err.message);
-    }
-  }, [showToast]);
-
   const deleteFoodReview = async (ratingId: string) => {
     try {
       const res = await apiRequest<{
@@ -1656,10 +1964,10 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
         prev.map((m) =>
           m.id === res.summary.foodItemId
             ? {
-              ...m,
-              averageRating: res.summary.averageRating,
-              ratingCount: res.summary.ratingCount
-            }
+                ...m,
+                averageRating: res.summary.averageRating,
+                ratingCount: res.summary.ratingCount
+              }
             : m
         )
       );
@@ -1690,10 +1998,10 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
         prev.map((m) =>
           m.id === foodItemId
             ? {
-              ...m,
-              averageRating: res.summary.averageRating,
-              ratingCount: res.summary.ratingCount
-            }
+                ...m,
+                averageRating: res.summary.averageRating,
+                ratingCount: res.summary.ratingCount
+              }
             : m
         )
       );
@@ -1813,6 +2121,7 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
         loadFoodReviews,
         deleteFoodReview,
         submitFoodRating,
+        socketStatus,
         resetDemoData,
         toastMessage,
         showToast,

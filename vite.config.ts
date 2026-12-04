@@ -12,6 +12,11 @@ export default defineConfig({
       '/api': {
         target: devProxyTarget,
         changeOrigin: true
+      },
+      '/socket.io': {
+        target: devProxyTarget,
+        ws: true,
+        changeOrigin: true
       }
     }
   },
@@ -19,6 +24,11 @@ export default defineConfig({
     proxy: {
       '/api': {
         target: devProxyTarget,
+        changeOrigin: true
+      },
+      '/socket.io': {
+        target: devProxyTarget,
+        ws: true,
         changeOrigin: true
       }
     }
