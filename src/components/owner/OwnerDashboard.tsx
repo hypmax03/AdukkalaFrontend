@@ -32,7 +32,8 @@ import {
   Sparkles,
   FolderPlus,
   ShieldCheck,
-  BellRing
+  BellRing,
+  AlertCircle
 } from 'lucide-react';
 
 const DEFAULT_NEW_DISH: Omit<MenuItem, 'id'> = {
@@ -97,6 +98,7 @@ export const OwnerDashboard: React.FC = () => {
     password: string;
     role: UserRole;
   }>({ name: '', email: '', password: '', role: 'staff' });
+  const [createUserError, setCreateUserError] = useState<string | null>(null);
 
   useEffect(() => {
     if (activeTab === 'users' && authUser?.role === 'admin') {
@@ -125,18 +127,28 @@ export const OwnerDashboard: React.FC = () => {
   const [newCategoryName, setNewCategoryName] = useState<string>('');
   const [newCategoryDesc, setNewCategoryDesc] = useState<string>('');
   const [showCategoryPanel, setShowCategoryPanel] = useState<boolean>(false);
+  const [isSavingDish, setIsSavingDish] = useState<boolean>(false);
+  const [isAddingCategory, setIsAddingCategory] = useState<boolean>(false);
+  const [isCreatingUser, setIsCreatingUser] = useState<boolean>(false);
+  const [isSavingSettings, setIsSavingSettings] = useState<boolean>(false);
 
-  const [settingsForm, setSettingsForm] = useState({
-    restaurantName: websiteConfig.restaurantName,
-    malayalamTagline: websiteConfig.malayalamTagline,
-    phone: websiteConfig.phone,
-    whatsapp: websiteConfig.whatsapp,
-    email: websiteConfig.email,
-    openingHours: websiteConfig.openingHours,
-    address: websiteConfig.address,
-    deliveryAreas: websiteConfig.deliveryAreas,
-    priceRange: websiteConfig.priceRange
-  });
+  const [settingsDraft, setSettingsDraft] = useState<Partial<typeof websiteConfig>>({});
+
+  const settingsForm = {
+    restaurantName: settingsDraft.restaurantName ?? websiteConfig.restaurantName,
+    malayalamTagline: settingsDraft.malayalamTagline ?? websiteConfig.malayalamTagline,
+    phone: settingsDraft.phone ?? websiteConfig.phone,
+    whatsapp: settingsDraft.whatsapp ?? websiteConfig.whatsapp,
+    email: settingsDraft.email ?? websiteConfig.email,
+    openingHours: settingsDraft.openingHours ?? websiteConfig.openingHours,
+    address: settingsDraft.address ?? websiteConfig.address,
+    deliveryAreas: settingsDraft.deliveryAreas ?? websiteConfig.deliveryAreas,
+    priceRange: settingsDraft.priceRange ?? websiteConfig.priceRange
+  };
+
+  const setSettingsForm = (updater: Partial<typeof settingsForm>) => {
+    setSettingsDraft((prev) => ({ ...prev, ...updater }));
+  };
 
   const totalOrdersCount = orders.length;
   const paidOrders = orders.filter((o) => isPaymentPaid(o.paymentStatus));
@@ -215,9 +227,9 @@ export const OwnerDashboard: React.FC = () => {
     reader.readAsDataURL(file);
   };
 
-  const handleSaveDish = (e: React.FormEvent) => {
+  const handleSaveDish = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!dishForm.name.trim()) return;
+    if (isSavingDish || !dishForm.name.trim()) return;
     const payload = {
       ...dishForm,
       name: dishForm.name.trim(),
@@ -226,12 +238,14 @@ export const OwnerDashboard: React.FC = () => {
       price: Math.max(1, Number(dishForm.price) || 1),
       image: dishForm.image.trim() || '/images/menu/kozhikode-chicken-biryani.webp'
     };
-    if (editingDishId) {
-      updateMenuItem(editingDishId, payload);
-    } else {
-      addMenuItem(payload);
+    setIsSavingDish(true);
+    const res = editingDishId
+      ? await updateMenuItem(editingDishId, payload)
+      : await addMenuItem(payload);
+    setIsSavingDish(false);
+    if (res.ok) {
+      setIsDishModalOpen(false);
     }
-    setIsDishModalOpen(false);
   };
 
   const filteredMenu = menuItems.filter((item) => {
@@ -797,17 +811,21 @@ export const OwnerDashboard: React.FC = () => {
                   </div>
 
                   <form
-                    onSubmit={(e) => {
+                    onSubmit={async (e) => {
                       e.preventDefault();
-                      if (!newCategoryName.trim()) return;
-                      addCategory({
+                      if (isAddingCategory || !newCategoryName.trim()) return;
+                      setIsAddingCategory(true);
+                      const res = await addCategory({
                         name: newCategoryName.trim(),
                         description:
                           newCategoryDesc.trim() ||
                           'Authentic dishes prepared fresh in the ADUKKALA kitchen.'
                       });
-                      setNewCategoryName('');
-                      setNewCategoryDesc('');
+                      setIsAddingCategory(false);
+                      if (res.ok) {
+                        setNewCategoryName('');
+                        setNewCategoryDesc('');
+                      }
                     }}
                     className="grid grid-cols-1 md:grid-cols-12 gap-3 text-[15px]"
                   >
@@ -827,8 +845,12 @@ export const OwnerDashboard: React.FC = () => {
                       aria-label="New category description"
                       className="md:col-span-6 px-4 py-3 bg-[#F7F4EE] border border-[#E2DBD0] rounded-xl focus:border-[#596B45] focus:outline-none"
                     />
-                    <button type="submit" className="md:col-span-2 btn-editorial-primary">
-                      Add Category
+                    <button
+                      type="submit"
+                      disabled={isAddingCategory}
+                      className="md:col-span-2 btn-editorial-primary disabled:opacity-50"
+                    >
+                      {isAddingCategory ? 'Adding...' : 'Add Category'}
                     </button>
                   </form>
 
@@ -1360,18 +1382,53 @@ export const OwnerDashboard: React.FC = () => {
               <form
                 onSubmit={async (e) => {
                   e.preventDefault();
-                  const res = await createStaffUser(newUserForm);
+                  if (isCreatingUser) return;
+                  setCreateUserError(null);
+                  const cleanName = newUserForm.name.trim();
+                  const cleanEmail = newUserForm.email.trim().toLowerCase();
+                  if (!cleanName || !cleanEmail) {
+                    setCreateUserError('Full name and email address are required.');
+                    return;
+                  }
+                  if (newUserForm.password.length < 6) {
+                    setCreateUserError('Password must be at least 6 characters.');
+                    return;
+                  }
+                  setIsCreatingUser(true);
+                  const res = await createStaffUser({
+                    name: cleanName,
+                    email: cleanEmail,
+                    password: newUserForm.password,
+                    role: newUserForm.role
+                  });
+                  setIsCreatingUser(false);
                   if (res.ok) {
+                    setCreateUserError(null);
                     setNewUserForm({ name: '', email: '', password: '', role: 'staff' });
+                  } else {
+                    setCreateUserError(res.error || 'Failed to create user account.');
                   }
                 }}
-                className="editorial-card bg-white grid grid-cols-1 md:grid-cols-12 gap-3.5 text-[15px]"
+                className="editorial-card bg-white space-y-4 text-[15px]"
               >
+                {createUserError && (
+                  <div
+                    role="alert"
+                    className="rounded-xl bg-rose-50 border border-rose-200 px-3.5 py-2.5 text-[14px] text-rose-800 flex items-center gap-2"
+                  >
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <span>{createUserError}</span>
+                  </div>
+                )}
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-3.5">
                 <input
                   type="text"
                   required
                   value={newUserForm.name}
-                  onChange={(e) => setNewUserForm({ ...newUserForm, name: e.target.value })}
+                  onChange={(e) => {
+                    setCreateUserError(null);
+                    setNewUserForm({ ...newUserForm, name: e.target.value });
+                  }}
                   placeholder="Full Name"
                   aria-label="New user name"
                   className="md:col-span-3 px-4 py-3 bg-[#F7F4EE] border border-[#E2DBD0] rounded-xl"
@@ -1380,7 +1437,10 @@ export const OwnerDashboard: React.FC = () => {
                   type="email"
                   required
                   value={newUserForm.email}
-                  onChange={(e) => setNewUserForm({ ...newUserForm, email: e.target.value })}
+                  onChange={(e) => {
+                    setCreateUserError(null);
+                    setNewUserForm({ ...newUserForm, email: e.target.value });
+                  }}
                   placeholder="user@adukkala.in"
                   aria-label="New user email"
                   className="md:col-span-3 px-4 py-3 bg-[#F7F4EE] border border-[#E2DBD0] rounded-xl"
@@ -1390,7 +1450,10 @@ export const OwnerDashboard: React.FC = () => {
                   required
                   minLength={6}
                   value={newUserForm.password}
-                  onChange={(e) => setNewUserForm({ ...newUserForm, password: e.target.value })}
+                  onChange={(e) => {
+                    setCreateUserError(null);
+                    setNewUserForm({ ...newUserForm, password: e.target.value });
+                  }}
                   placeholder="Password (min 6 chars)"
                   aria-label="New user password"
                   className="md:col-span-2 px-4 py-3 bg-[#F7F4EE] border border-[#E2DBD0] rounded-xl"
@@ -1398,18 +1461,24 @@ export const OwnerDashboard: React.FC = () => {
                 <select
                   aria-label="New user role"
                   value={newUserForm.role}
-                  onChange={(e) =>
-                    setNewUserForm({ ...newUserForm, role: e.target.value as 'customer' | 'staff' | 'manager' })
-                  }
+                  onChange={(e) => {
+                    setCreateUserError(null);
+                    setNewUserForm({ ...newUserForm, role: e.target.value as 'customer' | 'staff' | 'manager' });
+                  }}
                   className="md:col-span-2 px-4 py-3 bg-[#F7F4EE] border border-[#E2DBD0] rounded-xl font-medium"
                 >
                   <option value="customer">Customer</option>
                   <option value="staff">Staff</option>
                   <option value="manager">Manager</option>
                 </select>
-                <button type="submit" className="md:col-span-2 btn-editorial-primary">
-                  Add User
+                <button
+                  type="submit"
+                  disabled={isCreatingUser}
+                  className="md:col-span-2 btn-editorial-primary disabled:opacity-50"
+                >
+                  {isCreatingUser ? 'Adding...' : 'Add User'}
                 </button>
+                </div>
               </form>
 
               <div className="space-y-3">
@@ -1475,10 +1544,15 @@ export const OwnerDashboard: React.FC = () => {
               </div>
 
               <form
-                onSubmit={(e) => {
+                onSubmit={async (e) => {
                   e.preventDefault();
-                  updateWebsiteConfig(settingsForm);
-                  showToast('Restaurant profile settings updated.');
+                  if (isSavingSettings) return;
+                  setIsSavingSettings(true);
+                  const res = await updateWebsiteConfig(settingsForm);
+                  setIsSavingSettings(false);
+                  if (res.ok) {
+                    setSettingsDraft({});
+                  }
                 }}
                 className="editorial-card bg-white space-y-5 max-w-2xl text-[15px]"
               >
@@ -1591,8 +1665,12 @@ export const OwnerDashboard: React.FC = () => {
                   <strong>2-Minute Grace Policy:</strong> Active across all tables. Diners have 120 seconds to modify or cancel tickets before kitchen lock.
                 </div>
 
-                <button type="submit" className="btn-editorial-primary">
-                  Save Settings
+                <button
+                  type="submit"
+                  disabled={isSavingSettings}
+                  className="btn-editorial-primary disabled:opacity-50"
+                >
+                  {isSavingSettings ? 'Saving...' : 'Save Settings'}
                 </button>
               </form>
             </div>
@@ -1934,8 +2012,16 @@ export const OwnerDashboard: React.FC = () => {
               >
                 Cancel
               </button>
-              <button type="submit" className="btn-editorial-primary">
-                {editingDishId ? 'Save Dish Changes' : 'Add Dish to Menu'}
+              <button
+                type="submit"
+                disabled={isSavingDish}
+                className="btn-editorial-primary disabled:opacity-50"
+              >
+                {isSavingDish
+                  ? 'Saving...'
+                  : editingDishId
+                    ? 'Save Dish Changes'
+                    : 'Add Dish to Menu'}
               </button>
             </div>
           </form>

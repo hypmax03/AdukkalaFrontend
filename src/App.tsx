@@ -31,6 +31,9 @@ const ProfilePage = lazy(() =>
 const UnauthorizedPage = lazy(() =>
   import('./components/auth/UnauthorizedPage').then((m) => ({ default: m.UnauthorizedPage }))
 );
+const NotFoundPage = lazy(() =>
+  import('./components/auth/NotFoundPage').then((m) => ({ default: m.NotFoundPage }))
+);
 
 const WorkspaceFallback: React.FC = () => (
   <div className="editorial-container py-20 space-y-6" aria-busy="true" aria-label="Loading view">
@@ -62,6 +65,7 @@ const AppContent: React.FC = () => {
             {activeWorkspace === 'website' && <WebsitePreview />}
             {activeWorkspace === 'login' && <LoginPage />}
             {activeWorkspace === 'unauthorized' && <UnauthorizedPage />}
+            {activeWorkspace === 'not-found' && <NotFoundPage />}
           </Suspense>
         )}
       </main>

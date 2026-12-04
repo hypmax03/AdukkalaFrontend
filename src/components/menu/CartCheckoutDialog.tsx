@@ -8,14 +8,11 @@ import {
   Plus,
   Minus,
   Trash2,
-  Clock,
   ArrowRight,
   UtensilsCrossed,
-  AlertCircle,
-  CreditCard,
-  Banknote,
-  ShieldCheck
+  AlertCircle
 } from 'lucide-react';
+import { PaymentMethodSelector } from './PaymentMethodSelector';
 
 interface CartCheckoutDialogProps {
   open: boolean;
@@ -308,90 +305,6 @@ export const CartCheckoutDialog: React.FC<CartCheckoutDialogProps> = ({
                   />
                 </div>
 
-                {/* Payment Method Selection */}
-                <div className="space-y-2.5">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-semibold text-[#20201E] text-[14px]">
-                      Payment Method
-                    </span>
-                    <span className="text-[12px] text-[#77736D]">
-                      Guest checkout · No login required
-                    </span>
-                  </div>
-
-                  <div
-                    role="radiogroup"
-                    aria-label="Select payment method"
-                    className="grid grid-cols-1 sm:grid-cols-2 gap-3"
-                  >
-                    <button
-                      type="button"
-                      role="radio"
-                      aria-checked={selectedPaymentMethod === 'RAZORPAY'}
-                      onClick={() => {
-                        setSelectedPaymentMethod('RAZORPAY');
-                        setSubmitError(null);
-                      }}
-                      className={`p-3.5 rounded-xl border text-left transition-colors flex items-start gap-3 ${
-                        selectedPaymentMethod === 'RAZORPAY'
-                          ? 'bg-white border-[#596B45] ring-1 ring-[#596B45]'
-                          : 'bg-white border-[#E2DBD0] hover:border-[#B69A63]'
-                      }`}
-                    >
-                      <div
-                        className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${
-                          selectedPaymentMethod === 'RAZORPAY'
-                            ? 'bg-[#596B45] text-[#F7F4EE]'
-                            : 'bg-[#F7F4EE] text-[#493528]'
-                        }`}
-                      >
-                        <CreditCard className="w-4 h-4" />
-                      </div>
-                      <div className="min-w-0">
-                        <div className="text-[14px] font-semibold text-[#20201E]">
-                          Pay Online
-                        </div>
-                        <div className="text-[12px] text-[#77736D] leading-snug mt-0.5">
-                          UPI, cards &amp; net banking via Razorpay
-                        </div>
-                      </div>
-                    </button>
-
-                    <button
-                      type="button"
-                      role="radio"
-                      aria-checked={selectedPaymentMethod === 'PAY_AT_COUNTER'}
-                      onClick={() => {
-                        setSelectedPaymentMethod('PAY_AT_COUNTER');
-                        setSubmitError(null);
-                      }}
-                      className={`p-3.5 rounded-xl border text-left transition-colors flex items-start gap-3 ${
-                        selectedPaymentMethod === 'PAY_AT_COUNTER'
-                          ? 'bg-white border-[#596B45] ring-1 ring-[#596B45]'
-                          : 'bg-white border-[#E2DBD0] hover:border-[#B69A63]'
-                      }`}
-                    >
-                      <div
-                        className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${
-                          selectedPaymentMethod === 'PAY_AT_COUNTER'
-                            ? 'bg-[#596B45] text-[#F7F4EE]'
-                            : 'bg-[#F7F4EE] text-[#493528]'
-                        }`}
-                      >
-                        <Banknote className="w-4 h-4" />
-                      </div>
-                      <div className="min-w-0">
-                        <div className="text-[14px] font-semibold text-[#20201E]">
-                          Pay at Counter
-                        </div>
-                        <div className="text-[12px] text-[#77736D] leading-snug mt-0.5">
-                          Order now and pay at the counter
-                        </div>
-                      </div>
-                    </button>
-                  </div>
-                </div>
-
                 {/* Order Total Summary */}
                 <div className="p-4 sm:p-5 rounded-2xl bg-white border border-[#E2DBD0] space-y-2 text-[14px] sm:text-[15px]">
                   <div className="flex justify-between text-[#77736D]">
@@ -410,18 +323,16 @@ export const CartCheckoutDialog: React.FC<CartCheckoutDialogProps> = ({
                   </div>
                 </div>
 
-                <div className="p-3.5 rounded-xl bg-[#20201E] text-[#F7F4EE] flex items-center gap-3">
-                  {selectedPaymentMethod === 'RAZORPAY' ? (
-                    <ShieldCheck className="w-4 h-4 sm:w-5 sm:h-5 text-[#B69A63] shrink-0" />
-                  ) : (
-                    <Clock className="w-4 h-4 sm:w-5 sm:h-5 text-[#B69A63] shrink-0" />
-                  )}
-                  <span className="text-[13px] leading-relaxed text-[#D6D0C4]">
-                    {selectedPaymentMethod === 'RAZORPAY'
-                      ? `Razorpay checkout opens securely for ₹${cartGrandTotal.toFixed(2)}. Payment is verified on the server before marking Paid.`
-                      : `Your order will be saved${currentTable ? ` for Table ${currentTable}` : ''} with status Pending. Please pay at the counter.`}
-                  </span>
-                </div>
+                {/* Payment Method Selection (below summary, before final action) */}
+                <PaymentMethodSelector
+                  selectedMethod={selectedPaymentMethod}
+                  onChange={(method) => {
+                    setSelectedPaymentMethod(method);
+                    setSubmitError(null);
+                  }}
+                  totalAmount={cartGrandTotal}
+                  tableNumber={currentTable}
+                />
               </>
             )}
           </div>

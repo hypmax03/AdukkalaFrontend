@@ -34,6 +34,17 @@ export const WaiterDashboard: React.FC = () => {
   const [paymentFilter, setPaymentFilter] = useState<'all' | 'paid' | 'unpaid'>('all');
   const [groupByTable, setGroupByTable] = useState<boolean>(false);
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
+  const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
+
+  const runOrderMutation = async (orderId: string, fn: () => Promise<unknown>) => {
+    if (busyOrderId === orderId) return;
+    setBusyOrderId(orderId);
+    try {
+      await fn();
+    } finally {
+      setBusyOrderId((prev) => (prev === orderId ? null : prev));
+    }
+  };
 
   const filteredOrders = orders.filter((order) => {
     if (statusFilter !== 'all' && order.status !== statusFilter) return false;
@@ -434,8 +445,13 @@ export const WaiterDashboard: React.FC = () => {
                         {!isPaymentPaid(order.paymentStatus) && order.paymentMethod !== 'RAZORPAY' && (
                           <button
                             type="button"
-                            onClick={() => updatePaymentStatus(order.id, 'PAID', 'PAY_AT_COUNTER')}
-                            className="text-[13px] bg-[#F7F4EE] hover:bg-[#EDE7DC] text-[#20201E] px-3 py-1 rounded-lg border border-[#E2DBD0] font-medium"
+                            disabled={busyOrderId === order.id}
+                            onClick={() =>
+                              void runOrderMutation(order.id, () =>
+                                updatePaymentStatus(order.id, 'PAID', 'PAY_AT_COUNTER')
+                              )
+                            }
+                            className="text-[13px] bg-[#F7F4EE] hover:bg-[#EDE7DC] text-[#20201E] px-3 py-1 rounded-lg border border-[#E2DBD0] font-medium disabled:opacity-50"
                           >
                             Settle
                           </button>
@@ -448,15 +464,25 @@ export const WaiterDashboard: React.FC = () => {
                         <>
                           <button
                             type="button"
-                            onClick={() => updateOrderStatus(order.id, 'accepted')}
-                            className="flex-1 py-3.5 px-4 rounded-xl bg-[#596B45] hover:bg-[#4A5939] text-[#F7F4EE] font-semibold text-[15px] transition-colors"
+                            disabled={busyOrderId === order.id}
+                            onClick={() =>
+                              void runOrderMutation(order.id, () =>
+                                updateOrderStatus(order.id, 'accepted')
+                              )
+                            }
+                            className="flex-1 py-3.5 px-4 rounded-xl bg-[#596B45] hover:bg-[#4A5939] text-[#F7F4EE] font-semibold text-[15px] transition-colors disabled:opacity-50"
                           >
                             Accept Order
                           </button>
                           <button
                             type="button"
-                            onClick={() => updateOrderStatus(order.id, 'rejected')}
-                            className="py-3.5 px-4 rounded-xl bg-rose-100 hover:bg-rose-200 text-rose-800 font-semibold text-[15px] transition-colors"
+                            disabled={busyOrderId === order.id}
+                            onClick={() =>
+                              void runOrderMutation(order.id, () =>
+                                updateOrderStatus(order.id, 'rejected')
+                              )
+                            }
+                            className="py-3.5 px-4 rounded-xl bg-rose-100 hover:bg-rose-200 text-rose-800 font-semibold text-[15px] transition-colors disabled:opacity-50"
                           >
                             Reject
                           </button>
@@ -466,8 +492,13 @@ export const WaiterDashboard: React.FC = () => {
                       {order.status === 'accepted' && (
                         <button
                           type="button"
-                          onClick={() => updateOrderStatus(order.id, 'preparing')}
-                          className="flex-1 py-3.5 px-4 rounded-xl bg-[#171715] hover:bg-[#2C2C28] text-[#F7F4EE] font-semibold text-[15px] transition-colors"
+                          disabled={busyOrderId === order.id}
+                          onClick={() =>
+                            void runOrderMutation(order.id, () =>
+                              updateOrderStatus(order.id, 'preparing')
+                            )
+                          }
+                          className="flex-1 py-3.5 px-4 rounded-xl bg-[#171715] hover:bg-[#2C2C28] text-[#F7F4EE] font-semibold text-[15px] transition-colors disabled:opacity-50"
                         >
                           Start Preparing
                         </button>
@@ -476,8 +507,13 @@ export const WaiterDashboard: React.FC = () => {
                       {order.status === 'preparing' && (
                         <button
                           type="button"
-                          onClick={() => updateOrderStatus(order.id, 'ready')}
-                          className="flex-1 py-3.5 px-4 rounded-xl bg-[#B69A63] hover:bg-[#A68A53] text-[#171715] font-semibold text-[15px] transition-colors flex items-center justify-center gap-1.5"
+                          disabled={busyOrderId === order.id}
+                          onClick={() =>
+                            void runOrderMutation(order.id, () =>
+                              updateOrderStatus(order.id, 'ready')
+                            )
+                          }
+                          className="flex-1 py-3.5 px-4 rounded-xl bg-[#B69A63] hover:bg-[#A68A53] text-[#171715] font-semibold text-[15px] transition-colors flex items-center justify-center gap-1.5 disabled:opacity-50"
                         >
                           <Check className="w-4 h-4" />
                           <span>Mark Ready</span>
@@ -487,8 +523,13 @@ export const WaiterDashboard: React.FC = () => {
                       {order.status === 'ready' && (
                         <button
                           type="button"
-                          onClick={() => updateOrderStatus(order.id, 'served')}
-                          className="flex-1 py-3.5 px-4 rounded-xl bg-[#596B45] hover:bg-[#4A5939] text-[#F7F4EE] font-semibold text-[15px] transition-colors flex items-center justify-center gap-1.5"
+                          disabled={busyOrderId === order.id}
+                          onClick={() =>
+                            void runOrderMutation(order.id, () =>
+                              updateOrderStatus(order.id, 'served')
+                            )
+                          }
+                          className="flex-1 py-3.5 px-4 rounded-xl bg-[#596B45] hover:bg-[#4A5939] text-[#F7F4EE] font-semibold text-[15px] transition-colors flex items-center justify-center gap-1.5 disabled:opacity-50"
                         >
                           <CheckCircle className="w-4 h-4" />
                           <span>Mark Served</span>

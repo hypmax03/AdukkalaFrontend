@@ -210,7 +210,8 @@ export type WorkspaceType =
   | 'qr'
   | 'website'
   | 'login'
-  | 'unauthorized';
+  | 'unauthorized'
+  | 'not-found';
 
 export type OwnerTabType =
   | 'overview'

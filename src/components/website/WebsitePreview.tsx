@@ -4,18 +4,34 @@ import { RestaurantStorefront } from './RestaurantStorefront';
 import { Edit3, CheckCircle2, Sparkles, Globe } from 'lucide-react';
 
 export const WebsitePreview: React.FC = () => {
-  const { websiteConfig, updateWebsiteConfig, publishWebsite } = useDemo();
+  const { websiteConfig, updateWebsiteConfig } = useDemo();
 
   const [isEditorOpen, setIsEditorOpen] = useState<boolean>(true);
-  const [formData, setFormData] = useState({ ...websiteConfig });
+  const [formDraft, setFormDraft] = useState<Partial<typeof websiteConfig>>({});
+  const [isPublishing, setIsPublishing] = useState<boolean>(false);
   const [justPublished, setJustPublished] = useState<boolean>(false);
 
-  const handlePublish = (e?: React.FormEvent) => {
+  const formData = { ...websiteConfig, ...formDraft };
+  const setFormData = (updater: Partial<typeof websiteConfig>) => {
+    setFormDraft((prev) => ({ ...prev, ...updater }));
+  };
+
+  const handlePublish = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    updateWebsiteConfig(formData);
-    publishWebsite();
-    setJustPublished(true);
-    setTimeout(() => setJustPublished(false), 3500);
+    if (isPublishing) return;
+    setIsPublishing(true);
+    const formatted = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    const res = await updateWebsiteConfig({
+      ...formData,
+      isPublished: true,
+      lastPublishedAt: `Today at ${formatted}`
+    });
+    setIsPublishing(false);
+    if (res.ok) {
+      setFormDraft({});
+      setJustPublished(true);
+      setTimeout(() => setJustPublished(false), 3500);
+    }
   };
 
   return (
@@ -52,11 +68,12 @@ export const WebsitePreview: React.FC = () => {
 
           <button
             type="button"
-            onClick={() => handlePublish()}
-            className="px-6 py-3 rounded-xl bg-[#596B45] hover:bg-[#4A5939] text-[#F7F4EE] font-semibold text-[15px] transition-colors flex items-center gap-2"
+            disabled={isPublishing}
+            onClick={() => void handlePublish()}
+            className="px-6 py-3 rounded-xl bg-[#596B45] hover:bg-[#4A5939] text-[#F7F4EE] font-semibold text-[15px] transition-colors flex items-center gap-2 disabled:opacity-50"
           >
             <CheckCircle2 className="w-4 h-4" />
-            <span>Publish Changes</span>
+            <span>{isPublishing ? 'Publishing...' : 'Publish Changes'}</span>
           </button>
         </div>
       </div>

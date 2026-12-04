@@ -24,7 +24,12 @@ import {
   INITIAL_TABLES,
   INITIAL_WEBSITE_CONFIG
 } from '../data/initialData';
-import { apiRequest, ApiError } from '../utils/api';
+import { apiRequest, ApiError, setAuthToken } from '../utils/api';
+
+interface ActionResult {
+  ok: boolean;
+  error?: string;
+}
 
 interface PlaceOrderResult {
   ok: boolean;
@@ -32,6 +37,12 @@ interface PlaceOrderResult {
   order?: Order;
   deduplicated?: boolean;
   error?: string;
+}
+
+function getActionErrorMessage(err: unknown, fallback: string): string | null {
+  if (err instanceof ApiError && err.isAborted) return null;
+  if (err instanceof Error && err.message.trim()) return err.message;
+  return fallback;
 }
 
 interface RazorpayInitResult {
@@ -90,18 +101,20 @@ interface DemoContextType {
 
   // Categories & Menu Catalog (MongoDB synced)
   categories: CategoryInfo[];
-  addCategory: (cat: { name: string; description: string; bannerImage?: string }) => Promise<void>;
-  deleteCategory: (id: string) => Promise<void>;
+  menuLoading: boolean;
+  ordersLoading: boolean;
+  addCategory: (cat: { name: string; description: string; bannerImage?: string }) => Promise<ActionResult>;
+  deleteCategory: (id: string) => Promise<ActionResult>;
   menuItems: MenuItem[];
   tables: TableInfo[];
-  addMenuItem: (item: Omit<MenuItem, 'id'>) => Promise<void>;
-  updateMenuItem: (id: string, updates: Partial<MenuItem>) => Promise<void>;
-  deleteMenuItem: (id: string) => Promise<void>;
-  toggleItemAvailability: (id: string) => Promise<void>;
-  toggleItemBestseller: (id: string) => Promise<void>;
-  updateMenuItemPrice: (id: string, newPrice: number) => Promise<void>;
+  addMenuItem: (item: Omit<MenuItem, 'id'>) => Promise<ActionResult>;
+  updateMenuItem: (id: string, updates: Partial<MenuItem>) => Promise<ActionResult>;
+  deleteMenuItem: (id: string) => Promise<ActionResult>;
+  toggleItemAvailability: (id: string) => Promise<ActionResult>;
+  toggleItemBestseller: (id: string) => Promise<ActionResult>;
+  updateMenuItemPrice: (id: string, newPrice: number) => Promise<ActionResult>;
   seedMenuCatalog: () => Promise<number>;
-  toggleTableActive: (id: string) => Promise<void>;
+  toggleTableActive: (id: string) => Promise<ActionResult>;
 
   // Pending Order Selection (before Place Order)
   cart: CartItem[];
@@ -163,8 +176,8 @@ interface DemoContextType {
 
   // Website Config (MongoDB persisted)
   websiteConfig: WebsiteConfig;
-  updateWebsiteConfig: (updates: Partial<WebsiteConfig>) => Promise<void>;
-  publishWebsite: () => Promise<void>;
+  updateWebsiteConfig: (updates: Partial<WebsiteConfig>) => Promise<ActionResult>;
+  publishWebsite: () => Promise<ActionResult>;
 
   // Food Ratings (MongoDB persisted)
   myRatings: Record<string, CustomerDishRating>;
@@ -303,7 +316,7 @@ function parseLocationRoute(): {
   const tableParam = normalizeTableParam(params.get('table'));
   const viewParam = params.get('view');
 
-  if (pathname === '/login') {
+  if (pathname === '/login' || pathname === '/register' || pathname === '/signup') {
     return { workspace: 'login', ownerTab: 'overview', tableParam, isExplicitProtectedUrl: false, pathRoleOverride: null, redirectHomeUrl: null };
   }
   if (pathname === '/unauthorized' || pathname === '/403') {
@@ -381,21 +394,38 @@ function parseLocationRoute(): {
     'login',
     'unauthorized'
   ];
-  if (viewParam && validWorkspaces.includes(viewParam as WorkspaceType)) {
-    const ws = viewParam as WorkspaceType;
+
+  if (pathname === '/' || pathname === '/index.html') {
+    if (viewParam && validWorkspaces.includes(viewParam as WorkspaceType)) {
+      const ws = viewParam as WorkspaceType;
+      return {
+        workspace: ws,
+        ownerTab: 'overview',
+        tableParam,
+        isExplicitProtectedUrl: routeRolesFor(ws, 'overview') !== null,
+        pathRoleOverride: null,
+        redirectHomeUrl: null
+      };
+    }
     return {
-      workspace: ws,
+      workspace: 'landing',
       ownerTab: 'overview',
       tableParam,
-      isExplicitProtectedUrl: routeRolesFor(ws, 'overview') !== null,
+      isExplicitProtectedUrl: false,
       pathRoleOverride: null,
-      redirectHomeUrl: null
+      redirectHomeUrl:
+        pathname === '/index.html' ? buildHomepageRedirectFromMenuUrl(window.location.search) : null
     };
   }
-  if (tableParam) {
-    return { workspace: 'landing', ownerTab: 'overview', tableParam, isExplicitProtectedUrl: false, pathRoleOverride: null, redirectHomeUrl: null };
-  }
-  return { workspace: 'landing', ownerTab: 'overview', tableParam: null, isExplicitProtectedUrl: false, pathRoleOverride: null, redirectHomeUrl: null };
+
+  return {
+    workspace: 'not-found',
+    ownerTab: 'overview',
+    tableParam: null,
+    isExplicitProtectedUrl: false,
+    pathRoleOverride: null,
+    redirectHomeUrl: null
+  };
 }
 
 function loadDraftState() {
@@ -425,6 +455,8 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
   const [authLoading, setAuthLoading] = useState<boolean>(true);
+  const [menuLoading, setMenuLoading] = useState<boolean>(true);
+  const [ordersLoading, setOrdersLoading] = useState<boolean>(false);
   const [staffUsers, setStaffUsers] = useState<AuthUser[]>([]);
 
   const [currentTable, setCurrentTableState] = useState<string>(
@@ -454,6 +486,8 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [notificationPopup, setNotificationPopup] = useState<NotificationPopup | null>(null);
   const toastTimerRef = useRef<number | null>(null);
   const pendingSubmitRef = useRef<boolean>(false);
+  const hasBootstrappedRef = useRef<boolean>(false);
+  const ordersAbortRef = useRef<AbortController | null>(null);
 
   const dismissToast = useCallback(() => {
     if (toastTimerRef.current) {
@@ -520,7 +554,7 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const syncBrowserUrl = useCallback(
     (ws: WorkspaceType, tab: OwnerTabType, tableId?: string) => {
-      if (typeof window === 'undefined') return;
+      if (typeof window === 'undefined' || ws === 'not-found') return;
       const targetPath = workspaceToPath(ws, tab);
       const currentParams = new URLSearchParams(window.location.search);
       const effectiveTable = (tableId ?? '').trim();
@@ -632,6 +666,7 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [currentTable, activeOrderId, cart, guestProfile]);
 
   const handleSessionExpired = useCallback(() => {
+    setAuthToken(null);
     setAuthUser(null);
     setMyOrders([]);
     setStaffUsers([]);
@@ -641,16 +676,17 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }, [showToast]);
 
   const refreshMyOrders = useCallback(
-    async (userOverride?: AuthUser | null) => {
+    async (userOverride?: AuthUser | null, signal?: AbortSignal) => {
       const activeUser = userOverride !== undefined ? userOverride : authUser;
       if (!activeUser) {
         setMyOrders([]);
         return;
       }
       try {
-        const data = await apiRequest<{ orders: Order[] }>('/api/orders/my');
+        const data = await apiRequest<{ orders: Order[] }>('/api/orders/my', { signal });
         setMyOrders(data.orders || []);
       } catch (err) {
+        if (err instanceof ApiError && err.isAborted) return;
         if (err instanceof ApiError && err.status === 401) {
           handleSessionExpired();
         }
@@ -660,40 +696,56 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
   );
 
   const refreshOrders = useCallback(
-    async (userOverride?: AuthUser | null) => {
+    async (userOverride?: AuthUser | null, tableOverride?: string) => {
       const activeUser = userOverride !== undefined ? userOverride : authUser;
+      const activeTable = (tableOverride !== undefined ? tableOverride : currentTable).trim();
+
+      ordersAbortRef.current?.abort();
+      const controller = new AbortController();
+      ordersAbortRef.current = controller;
+      setOrdersLoading(true);
+
       try {
         if (activeUser && ['admin', 'manager', 'staff'].includes(activeUser.role)) {
-          const data = await apiRequest<{ orders: Order[] }>('/api/orders');
+          const data = await apiRequest<{ orders: Order[] }>('/api/orders', {
+            signal: controller.signal
+          });
           setOrders(data.orders || []);
-        } else if (currentTable.trim()) {
+        } else if (activeTable) {
           const data = await apiRequest<{ orders: Order[] }>(
-            `/api/orders/table/${encodeURIComponent(currentTable)}`
+            `/api/orders/table/${encodeURIComponent(activeTable)}`,
+            { signal: controller.signal }
           );
           setOrders(data.orders || []);
         } else {
           setOrders([]);
         }
         if (activeUser) {
-          await refreshMyOrders(activeUser);
+          await refreshMyOrders(activeUser, controller.signal);
         } else {
           setMyOrders([]);
         }
       } catch (err) {
+        if (err instanceof ApiError && err.isAborted) return;
         if (err instanceof ApiError && err.status === 401) {
           handleSessionExpired();
+        }
+      } finally {
+        if (ordersAbortRef.current === controller) {
+          setOrdersLoading(false);
         }
       }
     },
     [authUser, currentTable, handleSessionExpired, refreshMyOrders]
   );
 
-  const refreshAuth = useCallback(async (): Promise<AuthUser | null> => {
+  const refreshAuth = useCallback(async (signal?: AbortSignal): Promise<AuthUser | null> => {
     try {
-      const data = await apiRequest<{ user: AuthUser }>('/api/auth/me');
+      const data = await apiRequest<{ user: AuthUser }>('/api/auth/me', { signal });
       setAuthUser(data.user);
       return data.user;
-    } catch {
+    } catch (err) {
+      if (err instanceof ApiError && err.isAborted) return null;
       setAuthUser(null);
       return null;
     } finally {
@@ -701,21 +753,35 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, []);
 
-  // Initial hydrate from MongoDB API
+  // Initial hydrate from MongoDB API (runs once per provider mount; never re-fires on table/auth changes)
   useEffect(() => {
+    if (hasBootstrappedRef.current) return;
+    hasBootstrappedRef.current = true;
+    const controller = new AbortController();
     let active = true;
+
     (async () => {
+      setMenuLoading(true);
       const [menuRes, tablesRes, settingsRes, myRatingsRes, meUser] = await Promise.all([
-        apiRequest<{ categories: CategoryInfo[]; items: MenuItem[] }>('/api/menu').catch(() => null),
-        apiRequest<{ tables: TableInfo[] }>('/api/tables').catch(() => null),
-        apiRequest<{ websiteConfig: WebsiteConfig }>('/api/settings').catch(() => null),
+        apiRequest<{ categories: CategoryInfo[]; items: MenuItem[] }>('/api/menu', {
+          signal: controller.signal
+        }).catch(() => null),
+        apiRequest<{ tables: TableInfo[] }>('/api/tables', {
+          signal: controller.signal
+        }).catch(() => null),
+        apiRequest<{ websiteConfig: WebsiteConfig }>('/api/settings', {
+          signal: controller.signal
+        }).catch(() => null),
         apiRequest<{ ratings: Record<string, CustomerDishRating> }>(
-          `/api/ratings/mine?sessionId=${encodeURIComponent(guestSessionId)}`
+          `/api/ratings/mine?sessionId=${encodeURIComponent(guestSessionId)}`,
+          { signal: controller.signal }
         ).catch(() => null),
-        refreshAuth()
+        refreshAuth(controller.signal)
       ]);
 
       if (!active) return;
+      setMenuLoading(false);
+
       if (!menuRes) {
         showToast('Unable to connect to ADUKKALA backend API. Please verify the backend server is running.');
       } else {
@@ -737,17 +803,24 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
       await refreshOrders(meUser);
     })();
+
     return () => {
       active = false;
+      controller.abort();
+      ordersAbortRef.current?.abort();
     };
-  }, [guestSessionId, refreshAuth, refreshOrders, showToast]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
-  // Real-time refresh when signed in as Kitchen / Manager / Admin (4s poll + BroadcastChannel)
+  // Real-time refresh when tab is visible (4.5s poll + BroadcastChannel + visibility focus sync)
   useEffect(() => {
     const channel =
       typeof window !== 'undefined' && 'BroadcastChannel' in window
         ? new BroadcastChannel('adukkala_orders_channel')
         : null;
+
+    const shouldPollOrders = () =>
+      Boolean(authUser || activeWorkspace === 'tracking' || activeWorkspace === 'landing');
 
     const handleBroadcast = (ev: MessageEvent) => {
       if (ev.data?.type === 'ORDERS_UPDATED') {
@@ -756,12 +829,18 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
     };
     channel?.addEventListener('message', handleBroadcast);
 
+    const handleVisibility = () => {
+      if (typeof document !== 'undefined' && !document.hidden && shouldPollOrders()) {
+        void refreshOrders();
+      }
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', handleVisibility);
+    }
+
     const timer = setInterval(() => {
-      if (
-        authUser ||
-        activeWorkspace === 'tracking' ||
-        activeWorkspace === 'landing'
-      ) {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      if (shouldPollOrders()) {
         void refreshOrders();
       }
     }, 4500);
@@ -770,6 +849,9 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
       clearInterval(timer);
       channel?.removeEventListener('message', handleBroadcast);
       channel?.close();
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', handleVisibility);
+      }
     };
   }, [authUser, activeWorkspace, refreshOrders]);
 
@@ -789,16 +871,10 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
         syncBrowserUrl(requestedWorkspace, ownerTab, normalized);
       }
       if (!authUser) {
-        if (normalized) {
-          void apiRequest<{ orders: Order[] }>(`/api/orders/table/${encodeURIComponent(normalized)}`)
-            .then((res) => setOrders(res.orders || []))
-            .catch(() => { });
-        } else {
-          setOrders([]);
-        }
+        void refreshOrders(null, normalized);
       }
     },
-    [authUser, ownerTab, requestedWorkspace, syncBrowserUrl]
+    [authUser, ownerTab, refreshOrders, requestedWorkspace, syncBrowserUrl]
   );
 
   const completeAuthenticatedSession = async (user: AuthUser, greetingVerb = 'Signed in') => {
@@ -841,10 +917,13 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const loginStaff = async (identifier: string, password: string) => {
     try {
       const trimmed = identifier.trim();
-      const data = await apiRequest<{ user: AuthUser }>('/api/auth/login', {
+      const data = await apiRequest<{ user: AuthUser; token?: string }>('/api/auth/login', {
         method: 'POST',
         body: JSON.stringify({ identifier: trimmed, email: trimmed, password })
       });
+      if (data.token) {
+        setAuthToken(data.token);
+      }
       await completeAuthenticatedSession(data.user, 'Signed in');
       return { ok: true, user: data.user };
     } catch (err) {
@@ -860,10 +939,19 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
     password: string;
   }) => {
     try {
-      const data = await apiRequest<{ user: AuthUser }>('/api/auth/register', {
+      const cleanPayload = {
+        name: payload.name.trim(),
+        email: payload.email.trim().toLowerCase(),
+        password: payload.password,
+        ...(payload.username?.trim() ? { username: payload.username.trim() } : {})
+      };
+      const data = await apiRequest<{ user: AuthUser; token?: string }>('/api/auth/register', {
         method: 'POST',
-        body: JSON.stringify(payload)
+        body: JSON.stringify(cleanPayload)
       });
+      if (data.token) {
+        setAuthToken(data.token);
+      }
       await completeAuthenticatedSession(data.user, 'Account created');
       return { ok: true, user: data.user };
     } catch (err) {
@@ -878,6 +966,7 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } catch {
       // ignore
     }
+    setAuthToken(null);
     setAuthUser(null);
     setMyOrders([]);
     setStaffUsers([]);
@@ -914,9 +1003,16 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
     role: UserRole;
   }) => {
     try {
+      const cleanPayload = {
+        name: payload.name.trim(),
+        email: payload.email.trim().toLowerCase(),
+        password: payload.password,
+        role: payload.role,
+        ...(payload.username?.trim() ? { username: payload.username.trim() } : {})
+      };
       const res = await apiRequest<{ user: AuthUser }>('/api/users', {
         method: 'POST',
-        body: JSON.stringify(payload)
+        body: JSON.stringify(cleanPayload)
       });
       setStaffUsers((prev) => [...prev, res.user]);
       showToast(`Created ${res.user.role} account for ${res.user.name}`);
@@ -1058,94 +1154,121 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const cartGrandTotal = Number((cartTotal + cartTax).toFixed(2));
 
   // Categories & Menu CRUD (MongoDB-backed)
-  const addCategory = async (cat: { name: string; description: string; bannerImage?: string }) => {
+  const addCategory = async (cat: {
+    name: string;
+    description: string;
+    bannerImage?: string;
+  }): Promise<ActionResult> => {
     try {
       const res = await apiRequest<{ category: CategoryInfo }>('/api/categories', {
         method: 'POST',
         body: JSON.stringify(cat)
       });
       setCategories((prev) => [...prev, res.category]);
-      showToast(`Added category "${res.category.name}"`);
+      showToast(`Added category "${res.category.name}".`);
+      return { ok: true };
     } catch (err) {
-      if (err instanceof ApiError) showToast(err.message);
+      const msg = getActionErrorMessage(err, 'Failed to add category.');
+      if (msg) showToast(msg);
+      return { ok: false, error: msg || undefined };
     }
   };
 
-  const deleteCategory = async (id: string) => {
+  const deleteCategory = async (id: string): Promise<ActionResult> => {
     try {
       await apiRequest(`/api/categories/${id}`, { method: 'DELETE' });
       setCategories((prev) => prev.filter((c) => c.id !== id));
       showToast('Category deleted.');
+      return { ok: true };
     } catch (err) {
-      if (err instanceof ApiError) showToast(err.message);
+      const msg = getActionErrorMessage(err, 'Failed to delete category.');
+      if (msg) showToast(msg);
+      return { ok: false, error: msg || undefined };
     }
   };
 
-  const addMenuItem = async (item: Omit<MenuItem, 'id'>) => {
+  const addMenuItem = async (item: Omit<MenuItem, 'id'>): Promise<ActionResult> => {
     try {
       const res = await apiRequest<{ item: MenuItem }>('/api/menu', {
         method: 'POST',
         body: JSON.stringify(item)
       });
       setMenuItems((prev) => [res.item, ...prev]);
-      showToast(`Added "${res.item.name}" to ADUKKALA menu.`);
+      showToast(`Added "${res.item.name}" to the menu.`);
+      return { ok: true };
     } catch (err) {
-      if (err instanceof ApiError) showToast(err.message);
+      const msg = getActionErrorMessage(err, 'Failed to add dish.');
+      if (msg) showToast(msg);
+      return { ok: false, error: msg || undefined };
     }
   };
 
-  const updateMenuItem = async (id: string, updates: Partial<MenuItem>) => {
+  const updateMenuItem = async (id: string, updates: Partial<MenuItem>): Promise<ActionResult> => {
     try {
       const res = await apiRequest<{ item: MenuItem }>(`/api/menu/${id}`, {
         method: 'PUT',
         body: JSON.stringify(updates)
       });
       setMenuItems((prev) => prev.map((m) => (m.id === id ? res.item : m)));
-      showToast('Dish updated in menu.');
+      showToast('Dish updated.');
+      return { ok: true };
     } catch (err) {
-      if (err instanceof ApiError) showToast(err.message);
+      const msg = getActionErrorMessage(err, 'Failed to update dish.');
+      if (msg) showToast(msg);
+      return { ok: false, error: msg || undefined };
     }
   };
 
-  const deleteMenuItem = async (id: string) => {
+  const deleteMenuItem = async (id: string): Promise<ActionResult> => {
     try {
       await apiRequest(`/api/menu/${id}`, { method: 'DELETE' });
       setMenuItems((prev) => prev.filter((m) => m.id !== id));
       setCart((prev) => prev.filter((ci) => ci.menuItem.id !== id));
       showToast('Dish removed from menu.');
+      return { ok: true };
     } catch (err) {
-      if (err instanceof ApiError) showToast(err.message);
+      const msg = getActionErrorMessage(err, 'Failed to delete dish.');
+      if (msg) showToast(msg);
+      return { ok: false, error: msg || undefined };
     }
   };
 
-  const toggleItemAvailability = async (id: string) => {
+  const toggleItemAvailability = async (id: string): Promise<ActionResult> => {
     try {
       const res = await apiRequest<{ item: MenuItem }>(`/api/menu/${id}/availability`, {
         method: 'PATCH'
       });
       setMenuItems((prev) => prev.map((m) => (m.id === id ? res.item : m)));
       showToast(
-        `${res.item.name} is now ${res.item.isAvailable ? 'Available' : 'Sold Out'}`
+        `${res.item.name} is now ${res.item.isAvailable ? 'Available' : 'Sold Out'}.`
       );
+      return { ok: true };
     } catch (err) {
-      if (err instanceof ApiError) showToast(err.message);
+      const msg = getActionErrorMessage(err, 'Failed to update availability.');
+      if (msg) showToast(msg);
+      return { ok: false, error: msg || undefined };
     }
   };
 
-  const toggleItemBestseller = async (id: string) => {
+  const toggleItemBestseller = async (id: string): Promise<ActionResult> => {
     try {
       const res = await apiRequest<{ item: MenuItem }>(`/api/menu/${id}/bestseller`, {
         method: 'PATCH'
       });
       setMenuItems((prev) => prev.map((m) => (m.id === id ? res.item : m)));
+      return { ok: true };
     } catch (err) {
-      if (err instanceof ApiError) showToast(err.message);
+      const msg = getActionErrorMessage(err, 'Failed to update bestseller status.');
+      if (msg) showToast(msg);
+      return { ok: false, error: msg || undefined };
     }
   };
 
-  const updateMenuItemPrice = async (id: string, newPrice: number) => {
-    if (isNaN(newPrice) || newPrice <= 0) return;
-    await updateMenuItem(id, { price: newPrice });
+  const updateMenuItemPrice = async (id: string, newPrice: number): Promise<ActionResult> => {
+    if (isNaN(newPrice) || newPrice <= 0) {
+      return { ok: false, error: 'Price must be greater than zero.' };
+    }
+    return updateMenuItem(id, { price: newPrice });
   };
 
   const seedMenuCatalog = async (): Promise<number> => {
@@ -1156,24 +1279,28 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setMenuItems(res.items || []);
       showToast(
         res.added > 0
-          ? `Synced ${res.added} authentic Kerala dishes to MongoDB.`
-          : 'All authentic Kerala dishes are already present.'
+          ? `Synced ${res.added} authentic Kerala dishes.`
+          : 'All dishes are already synced.'
       );
       return res.added;
     } catch (err) {
-      if (err instanceof ApiError) showToast(err.message);
+      const msg = getActionErrorMessage(err, 'Failed to sync catalog.');
+      if (msg) showToast(msg);
       return 0;
     }
   };
 
-  const toggleTableActive = async (id: string) => {
+  const toggleTableActive = async (id: string): Promise<ActionResult> => {
     try {
       const res = await apiRequest<{ table: TableInfo }>(`/api/tables/${id}/toggle`, {
         method: 'PATCH'
       });
       setTables((prev) => prev.map((t) => (t.id === id ? res.table : t)));
+      return { ok: true };
     } catch (err) {
-      if (err instanceof ApiError) showToast(err.message);
+      const msg = getActionErrorMessage(err, 'Failed to update table status.');
+      if (msg) showToast(msg);
+      return { ok: false, error: msg || undefined };
     }
   };
 
@@ -1432,7 +1559,7 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
     return diff > 0 ? diff : 0;
   };
 
-  const updateWebsiteConfig = async (updates: Partial<WebsiteConfig>) => {
+  const updateWebsiteConfig = async (updates: Partial<WebsiteConfig>): Promise<ActionResult> => {
     try {
       const res = await apiRequest<{ websiteConfig: WebsiteConfig }>('/api/settings', {
         method: 'PUT',
@@ -1440,14 +1567,17 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
       });
       setWebsiteConfig(res.websiteConfig);
       showToast('Restaurant settings saved.');
+      return { ok: true };
     } catch (err) {
-      if (err instanceof ApiError) showToast(err.message);
+      const msg = getActionErrorMessage(err, 'Failed to save restaurant settings.');
+      if (msg) showToast(msg);
+      return { ok: false, error: msg || undefined };
     }
   };
 
-  const publishWebsite = async () => {
+  const publishWebsite = async (): Promise<ActionResult> => {
     const formatted = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-    await updateWebsiteConfig({
+    return updateWebsiteConfig({
       isPublished: true,
       lastPublishedAt: `Today at ${formatted}`
     });
@@ -1583,6 +1713,8 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
         openMenuWithSearch,
         openMenuWithDietary,
         categories,
+        menuLoading,
+        ordersLoading,
         addCategory,
         deleteCategory,
         menuItems,

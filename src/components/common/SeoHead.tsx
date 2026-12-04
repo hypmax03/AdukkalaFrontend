@@ -52,6 +52,10 @@ export const SeoHead: React.FC = () => {
       unauthorized: {
         title: 'Unauthorized — ADUKKALA | അടുക്കള',
         description: 'Role-restricted access notice for ADUKKALA.'
+      },
+      'not-found': {
+        title: '404 Page Not Found — ADUKKALA | അടുക്കള',
+        description: 'The requested page could not be found on ADUKKALA.'
       }
     }[activeWorkspace];
 

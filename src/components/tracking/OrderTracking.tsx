@@ -3,6 +3,8 @@ import { useDemo } from '../../context/DemoContext';
 import type { Order, MenuItem } from '../../types';
 import { ModalDialog } from '../common/ModalDialog';
 import { BrandLogo } from '../common/BrandLogo';
+import { PaymentMethodSelector } from '../menu/PaymentMethodSelector';
+import { formatTableLabel } from '../../utils/tableDisplay';
 import { openRazorpayModal } from '../../utils/razorpayCheckout';
 import {
   formatPaymentMethodLabel,
@@ -20,6 +22,7 @@ import {
   XCircle,
   Plus,
   Minus,
+  Trash2,
   Bell,
   ShieldAlert,
   Receipt,
@@ -27,18 +30,30 @@ import {
   LogOut,
   History,
   UtensilsCrossed,
-  CreditCard
+  CreditCard,
+  ArrowRight
 } from 'lucide-react';
 
 export const OrderTracking: React.FC = () => {
   const {
     currentTable,
+    setCurrentTable,
+    tables,
+    cart,
+    addToCart,
+    updateCartQuantity,
+    removeFromCart,
+    clearCart,
+    cartTotal,
+    cartTax,
+    cartGrandTotal,
     orders,
     myOrders,
     authUser,
     activeOrderId,
     setActiveOrderId,
     menuItems,
+    placeOrder,
     updateExistingOrder,
     cancelOrder,
     initiateRazorpayPayment,
@@ -50,7 +65,6 @@ export const OrderTracking: React.FC = () => {
     updateGuestProfile,
     signOutGuest,
     showToast,
-    showNotificationPopup,
     setActiveWorkspace
   } = useDemo();
 
@@ -73,6 +87,16 @@ export const OrderTracking: React.FC = () => {
   >([]);
   const [editingNotes, setEditingNotes] = useState<string>('');
   const [isRetryingPayment, setIsRetryingPayment] = useState<boolean>(false);
+  const [checkoutPaymentMethod, setCheckoutPaymentMethod] = useState<'PAY_AT_COUNTER' | 'RAZORPAY'>(
+    'PAY_AT_COUNTER'
+  );
+  const [checkoutNotes, setCheckoutNotes] = useState<string>('');
+  const [checkoutError, setCheckoutError] = useState<string | null>(null);
+  const [isPlacingTabOrder, setIsPlacingTabOrder] = useState<boolean>(false);
+  const [pendingTabOrder, setPendingTabOrder] = useState<{ id: string; token?: string } | null>(null);
+  const [checkoutIdempotencyKey] = useState(
+    () => `tab_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`
+  );
 
   const [authMode, setAuthMode] = useState<'signin' | 'register'>('register');
   const [profileForm, setProfileForm] = useState({
@@ -96,21 +120,11 @@ export const OrderTracking: React.FC = () => {
     return () => clearInterval(interval);
   }, [order, getOrderRemainingSeconds]);
 
-  const handleRetryOnlinePayment = async (targetOrder: Order) => {
-    if (isRetryingPayment || isPaymentPaid(targetOrder.paymentStatus)) return;
+  const openGatewayForOrder = async (
+    targetOrder: Order,
+    init: { keyId: string; razorpayOrderId: string; amount?: number; currency?: string }
+  ) => {
     setIsRetryingPayment(true);
-    const init = await initiateRazorpayPayment(targetOrder.id, targetOrder.publicToken);
-    if (!init.ok || !init.razorpayOrderId || !init.keyId) {
-      setIsRetryingPayment(false);
-      showNotificationPopup({
-        title: "Payment wasn't completed.",
-        message: init.error || 'Please try again.',
-        subtext: `Order #${targetOrder.id} · Table ${targetOrder.tableNumber}`,
-        tone: 'error'
-      });
-      return;
-    }
-
     try {
       await openRazorpayModal({
         keyId: init.keyId,
@@ -127,53 +141,107 @@ export const OrderTracking: React.FC = () => {
           });
           setIsRetryingPayment(false);
           if (verified.ok) {
-            showNotificationPopup({
-              title: 'Payment completed.',
-              message: 'Your order has been received.',
-              subtext: `Order #${targetOrder.id} · Table ${targetOrder.tableNumber}`,
-              tone: 'success'
-            });
+            setCheckoutError(null);
+            showToast('Payment completed. Your order has been received.');
           } else {
-            showNotificationPopup({
-              title: "Payment wasn't completed.",
-              message: 'Please try again.',
-              subtext: `Order #${targetOrder.id} · Table ${targetOrder.tableNumber}`,
-              tone: 'error'
-            });
+            setCheckoutError("Payment wasn't completed. Please try again.");
           }
         },
         onFailure: async (reason) => {
           await recordRazorpayFailure(targetOrder.id, targetOrder.publicToken, reason);
           setIsRetryingPayment(false);
-          showNotificationPopup({
-            title: "Payment wasn't completed.",
-            message: 'Please try again.',
-            subtext: `Order #${targetOrder.id} · Table ${targetOrder.tableNumber}`,
-            tone: 'error'
-          });
+          setCheckoutError("Payment wasn't completed. Please try again.");
         },
         onDismiss: async () => {
           await recordRazorpayFailure(targetOrder.id, targetOrder.publicToken, 'cancelled');
           setIsRetryingPayment(false);
-          showNotificationPopup({
-            title: "Payment wasn't completed.",
-            message: 'Please try again.',
-            subtext: `Order #${targetOrder.id} · Table ${targetOrder.tableNumber}`,
-            tone: 'warning'
-          });
+          setCheckoutError("Payment wasn't completed. Please try again.");
         }
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Unable to start Razorpay Checkout.';
       await recordRazorpayFailure(targetOrder.id, targetOrder.publicToken, msg);
       setIsRetryingPayment(false);
-      showNotificationPopup({
-        title: "Payment wasn't completed.",
-        message: 'Please try again.',
-        subtext: `Order #${targetOrder.id} · Table ${targetOrder.tableNumber}`,
-        tone: 'error'
-      });
+      setCheckoutError(msg);
     }
+  };
+
+  const handleRetryOnlinePayment = async (targetOrder: Order) => {
+    if (isRetryingPayment || isPaymentPaid(targetOrder.paymentStatus)) return;
+    setIsRetryingPayment(true);
+    setCheckoutError(null);
+    const init = await initiateRazorpayPayment(targetOrder.id, targetOrder.publicToken);
+    if (!init.ok || !init.razorpayOrderId || !init.keyId) {
+      setIsRetryingPayment(false);
+      setCheckoutError(init.error || "Payment wasn't completed. Please try again.");
+      return;
+    }
+    await openGatewayForOrder(init.order || targetOrder, {
+      keyId: init.keyId,
+      razorpayOrderId: init.razorpayOrderId,
+      amount: init.amount,
+      currency: init.currency
+    });
+  };
+
+  const handleTabCheckoutSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isPlacingTabOrder || cart.length === 0) return;
+    setCheckoutError(null);
+    setIsPlacingTabOrder(true);
+
+    if (checkoutPaymentMethod === 'PAY_AT_COUNTER' && pendingTabOrder) {
+      const switched = await switchOrderToCounter(pendingTabOrder.id, pendingTabOrder.token);
+      setIsPlacingTabOrder(false);
+      if (switched.ok) {
+        setPendingTabOrder(null);
+        showToast('Order placed successfully. Please pay at the counter.');
+      } else {
+        setCheckoutError(switched.error || 'Could not switch payment method.');
+      }
+      return;
+    }
+
+    const res = await placeOrder({
+      paymentMethod: checkoutPaymentMethod,
+      orderType: 'dine-in',
+      tableNumber: currentTable,
+      specialInstructions: checkoutNotes.trim() || undefined,
+      idempotencyKey: checkoutIdempotencyKey
+    });
+
+    if (!res.ok || !res.order) {
+      setIsPlacingTabOrder(false);
+      setCheckoutError(res.error || 'Could not place order. Please check your table and items.');
+      return;
+    }
+
+    if (checkoutPaymentMethod === 'PAY_AT_COUNTER') {
+      setIsPlacingTabOrder(false);
+      setPendingTabOrder(null);
+      setCheckoutNotes('');
+      showToast('Order placed successfully. Please pay at the counter.');
+      return;
+    }
+
+    const savedOrder = res.order;
+    const init = await initiateRazorpayPayment(savedOrder.id, savedOrder.publicToken);
+    if (!init.ok || !init.razorpayOrderId || !init.keyId) {
+      setPendingTabOrder({ id: savedOrder.id, token: savedOrder.publicToken });
+      setIsPlacingTabOrder(false);
+      setCheckoutError(init.error || 'Unable to start online payment.');
+      return;
+    }
+
+    clearCart();
+    setPendingTabOrder(null);
+    setIsPlacingTabOrder(false);
+    await openGatewayForOrder(init.order || savedOrder, {
+      keyId: init.keyId,
+      razorpayOrderId: init.razorpayOrderId,
+      amount: init.amount,
+      currency: init.currency
+    });
   };
 
   const handleOpenEdit = () => {
@@ -329,10 +397,215 @@ export const OrderTracking: React.FC = () => {
           </div>
         </div>
 
-        {/* TAB 1: LIVE ORDER TRACKING & CONFIRMATION */}
+        {/* TAB 1: LIVE ORDER CHECKOUT, TRACKING & CONFIRMATION */}
         {activeTab === 'track' && (
-          <>
-            {!order ? (
+          <div className="space-y-8">
+            {cart.length > 0 && (
+              <form
+                onSubmit={handleTabCheckoutSubmit}
+                className="bg-white editorial-card space-y-6 border border-[#E2DBD0]"
+              >
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-[#E2DBD0]">
+                  <div>
+                    <div className="type-eyebrow text-[#596B45]">
+                      Current Selection · Guest Checkout
+                    </div>
+                    <h2 className="type-section text-[#20201E] mt-0.5">
+                      Review &amp; Pay for Your Order
+                    </h2>
+                  </div>
+
+                  <div className="flex items-center gap-2.5">
+                    <label
+                      htmlFor="tab-checkout-table"
+                      className="text-[13px] font-medium text-[#77736D]"
+                    >
+                      Table:
+                    </label>
+                    <select
+                      id="tab-checkout-table"
+                      value={currentTable}
+                      onChange={(e) => setCurrentTable(e.target.value)}
+                      className="px-3.5 py-2 bg-[#F7F4EE] border border-[#E2DBD0] rounded-xl text-[14px] font-mono font-semibold text-[#20201E] focus:border-[#596B45] focus:outline-none"
+                    >
+                      <option value="">Select Table...</option>
+                      {tables
+                        .filter((t) => t.isActive)
+                        .map((t) => (
+                          <option key={t.id} value={t.id}>
+                            {formatTableLabel(t.id)} · {t.section}
+                          </option>
+                        ))}
+                    </select>
+                  </div>
+                </div>
+
+                {/* Selected Items */}
+                <div className="space-y-3">
+                  {cart.map(({ menuItem, quantity, notes }) => (
+                    <div
+                      key={menuItem.id}
+                      className="p-3.5 bg-[#F7F4EE]/70 rounded-xl border border-[#E2DBD0] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <img
+                          src={menuItem.image}
+                          alt={menuItem.name}
+                          width={120}
+                          height={90}
+                          className="w-14 h-14 rounded-lg object-cover shrink-0 bg-[#EDE7DC]"
+                        />
+                        <div className="min-w-0">
+                          <div className="font-semibold text-[15px] text-[#20201E] truncate">
+                            {menuItem.name}
+                          </div>
+                          <div className="text-[13px] font-mono text-[#77736D]">
+                            ₹{menuItem.price} each
+                          </div>
+                          {notes && (
+                            <div className="text-[12px] text-[#596B45] truncate">{notes}</div>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0">
+                        <div className="flex items-center gap-2 bg-white border border-[#E2DBD0] rounded-xl px-2.5 py-1">
+                          <button
+                            type="button"
+                            disabled={quantity <= 1}
+                            onClick={() => updateCartQuantity(menuItem.id, quantity - 1)}
+                            aria-label={`Decrease ${menuItem.name}`}
+                            className="p-1 text-[#20201E] disabled:opacity-35"
+                          >
+                            <Minus className="w-4 h-4" />
+                          </button>
+                          <span className="font-mono font-semibold text-[14px] w-5 text-center">
+                            {quantity}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => addToCart(menuItem, 1)}
+                            aria-label={`Increase ${menuItem.name}`}
+                            className="p-1 text-[#20201E] hover:text-[#596B45]"
+                          >
+                            <Plus className="w-4 h-4" />
+                          </button>
+                        </div>
+
+                        <span className="font-mono font-semibold text-[16px] text-[#493528] w-20 text-right">
+                          ₹{menuItem.price * quantity}
+                        </span>
+
+                        <button
+                          type="button"
+                          onClick={() => removeFromCart(menuItem.id)}
+                          aria-label={`Remove ${menuItem.name}`}
+                          className="p-1.5 text-[#77736D] hover:text-rose-700"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="tab-kitchen-notes"
+                    className="block text-[14px] font-semibold text-[#20201E] mb-1.5"
+                  >
+                    Kitchen Instructions (Optional)
+                  </label>
+                  <input
+                    id="tab-kitchen-notes"
+                    type="text"
+                    value={checkoutNotes}
+                    onChange={(e) => setCheckoutNotes(e.target.value)}
+                    placeholder="e.g. Less spicy, No onion..."
+                    className="w-full px-4 py-2.5 bg-[#F7F4EE] border border-[#E2DBD0] rounded-xl text-[14px] focus:border-[#596B45] focus:outline-none"
+                  />
+                </div>
+
+                {/* Order Total Summary */}
+                <div className="p-4 sm:p-5 rounded-xl bg-[#F7F4EE] border border-[#E2DBD0] space-y-2 text-[14px] sm:text-[15px]">
+                  <div className="flex justify-between text-[#77736D]">
+                    <span>Subtotal</span>
+                    <span className="font-mono text-[#20201E]">₹{cartTotal.toFixed(2)}</span>
+                  </div>
+                  <div className="flex justify-between text-[#77736D]">
+                    <span>GST (5%)</span>
+                    <span className="font-mono text-[#20201E]">₹{cartTax.toFixed(2)}</span>
+                  </div>
+                  <div className="pt-2 border-t border-[#E2DBD0] flex justify-between font-semibold text-[18px] text-[#20201E]">
+                    <span>Total Amount{currentTable ? ` · Table ${currentTable}` : ''}</span>
+                    <span className="font-mono text-[#493528]">₹{cartGrandTotal.toFixed(2)}</span>
+                  </div>
+                </div>
+
+                {/* Payment Options inside Order Tab (below summary, before action button) */}
+                <PaymentMethodSelector
+                  selectedMethod={checkoutPaymentMethod}
+                  onChange={(method) => {
+                    setCheckoutPaymentMethod(method);
+                    setCheckoutError(null);
+                  }}
+                  totalAmount={cartGrandTotal}
+                  tableNumber={currentTable}
+                />
+
+                {checkoutError && (
+                  <div
+                    role="alert"
+                    className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 flex items-center justify-between gap-3 text-[14px]"
+                  >
+                    <div className="flex items-start gap-2.5">
+                      <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                      <span>{checkoutError}</span>
+                    </div>
+                    {pendingTabOrder && checkoutPaymentMethod === 'RAZORPAY' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCheckoutPaymentMethod('PAY_AT_COUNTER');
+                          setCheckoutError(null);
+                        }}
+                        className="text-[13px] font-semibold underline shrink-0"
+                      >
+                        Pay at Counter
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                <div className="flex flex-col sm:flex-row gap-3 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setActiveWorkspace('landing')}
+                    className="btn-editorial-secondary"
+                  >
+                    Add More Dishes
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isPlacingTabOrder}
+                    className="btn-editorial-primary flex-1 disabled:opacity-50"
+                  >
+                    <span>
+                      {isPlacingTabOrder
+                        ? checkoutPaymentMethod === 'RAZORPAY'
+                          ? 'Opening Payment...'
+                          : 'Placing Order...'
+                        : checkoutPaymentMethod === 'RAZORPAY'
+                          ? `Pay Online · ₹${cartGrandTotal.toFixed(2)}`
+                          : `Place Order · ₹${cartGrandTotal.toFixed(2)}`}
+                    </span>
+                    {!isPlacingTabOrder && <ArrowRight className="w-4 h-4" />}
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {!order && cart.length === 0 ? (
               <div className="bg-white p-10 sm:p-12 rounded-2xl border border-[#E2DBD0] text-center max-w-lg mx-auto space-y-5">
                 <Clock className="w-12 h-12 text-[#B69A63] mx-auto" />
                 <h2 className="type-section text-[#20201E]">No Active Order</h2>
@@ -347,8 +620,17 @@ export const OrderTracking: React.FC = () => {
                   Explore Menu
                 </button>
               </div>
-            ) : (
+            ) : order ? (
               <div className="space-y-8">
+                {checkoutError && (
+                  <div
+                    role="alert"
+                    className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 flex items-center gap-2.5 text-[14px]"
+                  >
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <span>{checkoutError}</span>
+                  </div>
+                )}
                 {/* Order Summary Header Card */}
                 <div className="bg-white editorial-card flex flex-col sm:flex-row sm:items-center justify-between gap-6">
                   <div className="space-y-2.5">
@@ -707,12 +989,8 @@ export const OrderTracking: React.FC = () => {
                               onClick={async () => {
                                 const res = await switchOrderToCounter(order.id, order.publicToken);
                                 if (res.ok) {
-                                  showNotificationPopup({
-                                    title: 'Order placed successfully.',
-                                    message: 'Please pay at the counter.',
-                                    subtext: `Order #${order.id} · Table ${order.tableNumber}`,
-                                    tone: 'info'
-                                  });
+                                  setCheckoutError(null);
+                                  showToast('Please pay at the counter.');
                                 }
                               }}
                               className="btn-editorial-secondary"
@@ -814,8 +1092,8 @@ export const OrderTracking: React.FC = () => {
                   </div>
                 )}
               </div>
-            )}
-          </>
+            ) : null}
+          </div>
         )}
 
         {/* TAB 2: ORDER HISTORY */}
