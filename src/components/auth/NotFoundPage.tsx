@@ -4,7 +4,10 @@ import { BrandLogo } from '../common/BrandLogo';
 import { Compass, Home, ClipboardList, LogIn } from 'lucide-react';
 
 export const NotFoundPage: React.FC = () => {
-  const { authUser, setActiveWorkspace } = useDemo();
+  const { authUser, setActiveWorkspace, getPermittedRouteForRole } = useDemo();
+  const isOperationsUser = Boolean(
+    authUser && ['admin', 'manager', 'staff'].includes(authUser.role)
+  );
   const requestedPath =
     typeof window !== 'undefined' ? `${window.location.pathname}${window.location.search}` : '';
 
@@ -43,14 +46,28 @@ export const NotFoundPage: React.FC = () => {
             <span>Return to Homepage</span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => setActiveWorkspace('tracking')}
-            className="btn-editorial-secondary"
-          >
-            <ClipboardList className="w-4 h-4" />
-            <span>Order Status</span>
-          </button>
+          {isOperationsUser && authUser ? (
+            <button
+              type="button"
+              onClick={() => {
+                const dest = getPermittedRouteForRole(authUser.role);
+                setActiveWorkspace(dest.workspace, dest.ownerTab);
+              }}
+              className="btn-editorial-secondary"
+            >
+              <ClipboardList className="w-4 h-4" />
+              <span>Operations Dashboard</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setActiveWorkspace('tracking')}
+              className="btn-editorial-secondary"
+            >
+              <ClipboardList className="w-4 h-4" />
+              <span>Order Status</span>
+            </button>
+          )}
 
           {!authUser && (
             <button

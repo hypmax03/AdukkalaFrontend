@@ -1,5 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import type { MenuItem } from '../../types';
+import { useDemo } from '../../context/DemoContext';
 import { ModalDialog } from '../common/ModalDialog';
 import { FoodRatingBadge } from './FoodRatingBadge';
 import { X, Plus, Minus, Sparkles, Flame, Clock, Check, Award } from 'lucide-react';
@@ -30,6 +31,10 @@ export const FoodDetailDialog: React.FC<FoodDetailDialogProps> = ({
   onAddToCart,
   onSelectRelated
 }) => {
+  const { authUser, getPermittedRouteForRole, setActiveWorkspace } = useDemo();
+  const isOperationsUser = Boolean(
+    authUser && ['admin', 'manager', 'staff'].includes(authUser.role)
+  );
   const [quantity, setQuantity] = useState(1);
   const [selectedPrep, setSelectedPrep] = useState(SPICE_OPTIONS[0]);
   const [selectedAddOns, setSelectedAddOns] = useState<string[]>([]);
@@ -311,7 +316,25 @@ export const FoodDetailDialog: React.FC<FoodDetailDialogProps> = ({
         </div>
 
         <div className="p-6 sm:p-7 bg-white border-t border-[#E2DBD0] flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4">
-          {item.isAvailable ? (
+          {isOperationsUser && authUser ? (
+            <div className="w-full flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="text-[14px] text-[#77736D]">
+                Customer ordering is disabled for{' '}
+                <strong className="uppercase text-[#20201E]">{authUser.role}</strong> accounts. Use Staff Station or your Dashboard to manage orders.
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  const dest = getPermittedRouteForRole(authUser.role);
+                  setActiveWorkspace(dest.workspace, dest.ownerTab);
+                }}
+                className="btn-editorial-primary shrink-0"
+              >
+                Open Dashboard
+              </button>
+            </div>
+          ) : item.isAvailable ? (
             <>
               <div className="flex items-center justify-between sm:justify-start gap-5">
                 <span className="text-[16px] text-[#77736D] font-medium">Quantity</span>

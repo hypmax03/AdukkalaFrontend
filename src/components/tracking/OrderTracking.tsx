@@ -67,7 +67,8 @@ export const OrderTracking: React.FC = () => {
     activeTableCall,
     requestStaffCall,
     showToast,
-    setActiveWorkspace
+    setActiveWorkspace,
+    getPermittedRouteForRole
   } = useDemo();
 
   const [activeTab, setActiveTab] = useState<'track' | 'history' | 'profile'>('track');
@@ -405,6 +406,42 @@ export const OrderTracking: React.FC = () => {
       remainingSeconds > 0
   );
   const progressPercent = Math.max(0, Math.min(100, (remainingSeconds / 120) * 100));
+
+  if (authUser && ['admin', 'manager', 'staff'].includes(authUser.role)) {
+    const dest = getPermittedRouteForRole(authUser.role);
+    return (
+      <div className="min-h-[calc(100vh-80px)] bg-[#F7F4EE] flex items-center justify-center p-4 sm:p-8">
+        <div className="max-w-lg w-full bg-white rounded-2xl border border-[#E2DBD0] p-7 sm:p-10 text-center space-y-5 shadow-lg">
+          <div className="flex justify-center">
+            <BrandLogo tone="dark" size="sm" align="center" />
+          </div>
+          <div className="type-eyebrow text-[#596B45]">Role Separation Notice</div>
+          <h1 className="type-section text-[#20201E]">Customer Ordering Only</h1>
+          <p className="type-body text-[#77736D]">
+            The customer Order tab is exclusively for guests and customers. Use your{' '}
+            <strong className="uppercase text-[#20201E]">{authUser.role}</strong> Dashboard or Staff Station to manage orders and calls.
+          </p>
+          <div className="flex flex-wrap gap-3 justify-center pt-2">
+            <button
+              type="button"
+              onClick={() => setActiveWorkspace(dest.workspace, dest.ownerTab)}
+              className="btn-editorial-primary"
+            >
+              <span>Open Dashboard</span>
+              <ArrowRight className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveWorkspace('waiter')}
+              className="btn-editorial-secondary"
+            >
+              <span>Open Staff Station</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[#F7F4EE] text-[#20201E] py-12 sm:py-16 lg:py-20">

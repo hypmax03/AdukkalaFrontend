@@ -636,6 +636,9 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
   );
 
   // Enforce route protection cleanly
+  const isOpsSessionUser = Boolean(
+    authUser && ['admin', 'manager', 'staff'].includes(authUser.role)
+  );
   const requiredRoles = pathRoleOverride ?? routeRolesFor(requestedWorkspace, ownerTab);
   let activeWorkspace: WorkspaceType = requestedWorkspace;
   if (requiredRoles && !authLoading) {
@@ -644,6 +647,8 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } else if (!requiredRoles.includes(authUser.role)) {
       activeWorkspace = 'unauthorized';
     }
+  } else if (!authLoading && isOpsSessionUser && requestedWorkspace === 'tracking') {
+    activeWorkspace = 'unauthorized';
   }
 
   useEffect(() => {
@@ -682,6 +687,22 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const setActiveWorkspace = useCallback(
     (ws: WorkspaceType, targetOwnerTab?: OwnerTabType) => {
+      if (
+        ws === 'tracking' &&
+        !authLoading &&
+        authUser &&
+        ['admin', 'manager', 'staff'].includes(authUser.role)
+      ) {
+        const permitted = getPermittedRouteForRole(authUser.role);
+        setPathRoleOverride(null);
+        setOwnerTabState(permitted.ownerTab || 'overview');
+        setRequestedWorkspace(permitted.workspace);
+        syncBrowserUrl(permitted.workspace, permitted.ownerTab || 'overview');
+        showToast('The Customer Order tab is only for customers. Opened your Dashboard.');
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+
       const nextTab = targetOwnerTab ?? (ws === 'owner' ? ownerTab : 'overview');
       const roles = routeRolesFor(ws, nextTab);
 
@@ -708,7 +729,7 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
       syncBrowserUrl(ws, nextTab, currentTable);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     },
-    [authLoading, authUser, currentTable, ownerTab, syncBrowserUrl]
+    [authLoading, authUser, currentTable, getPermittedRouteForRole, ownerTab, showToast, syncBrowserUrl]
   );
 
   const setOwnerTab = useCallback(
@@ -1449,7 +1470,9 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
       window.history.replaceState({}, '', tempUrl.pathname + tempUrl.search);
       const parsed = parseLocationRoute();
       const allowed = parsed.pathRoleOverride ?? routeRolesFor(parsed.workspace, parsed.ownerTab);
-      if (!allowed || allowed.includes(user.role)) {
+      const isOpsLogin = ['admin', 'manager', 'staff'].includes(user.role);
+      const blockedOpsCustomerOrderRoute = isOpsLogin && parsed.workspace === 'tracking';
+      if (!blockedOpsCustomerOrderRoute && (!allowed || allowed.includes(user.role))) {
         nextWs = parsed.workspace;
         nextTab = parsed.ownerTab;
       } else {
@@ -1747,10 +1770,14 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
     showToast('Guest dining pass cleared');
   };
 
-  // Pending Order Selection Operations (prevent < 1 when updating quantity directly)
+  // Pending Order Selection Operations (customers & public guests only)
   const addToCart = (item: MenuItem, qty: number = 1, notes?: string) => {
+    if (authUser && ['admin', 'manager', 'staff'].includes(authUser.role)) {
+      showToast('Operational accounts cannot place customer food orders. Manage tickets in Staff Station.');
+      return;
+    }
     if (!item.isAvailable) {
-      showToast(`Sorry, ${item.name} is currently unavailable.`);
+      showToast(`Sorry, ${item.name} is currently Out of Stock.`);
       return;
     }
     const safeQty = Math.max(1, Math.floor(qty));
@@ -2017,6 +2044,11 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
     specialInstructions?: string;
     idempotencyKey?: string;
   } = {}): Promise<PlaceOrderResult> => {
+    if (authUser && ['admin', 'manager', 'staff'].includes(authUser.role)) {
+      const msg = 'Operational accounts cannot submit customer food orders.';
+      showToast(msg);
+      return { ok: false, error: msg };
+    }
     if (pendingSubmitRef.current) {
       return { ok: false, error: 'Order submission is already in progress.' };
     }

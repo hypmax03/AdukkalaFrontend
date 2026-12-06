@@ -1,5 +1,6 @@
 import React from 'react';
 import type { MenuItem } from '../../types';
+import { useDemo } from '../../context/DemoContext';
 import { Plus, Minus } from 'lucide-react';
 
 interface DietaryMarkProps {
@@ -48,12 +49,29 @@ export const SwiggyAddButton: React.FC<SwiggyAddButtonProps> = ({
   floating = false,
   showCustomisable = false
 }) => {
+  const { authUser } = useDemo();
+  const isOperationsUser = Boolean(
+    authUser && ['admin', 'manager', 'staff'].includes(authUser.role)
+  );
+
   const pillDimensions =
     size === 'sm'
       ? 'min-w-[86px] sm:min-w-[98px] h-8 sm:h-9 text-[12px] sm:text-[13px]'
       : 'min-w-[104px] sm:min-w-[116px] h-9 sm:h-10 text-[13px] sm:text-[14px]';
 
   const wrapperClass = floating ? '-mt-4 relative z-10 flex flex-col items-center' : 'flex flex-col items-center';
+
+  if (isOperationsUser) {
+    return (
+      <div className={wrapperClass} onClick={(e) => e.stopPropagation()}>
+        <div
+          className={`${pillDimensions} px-3 rounded-xl bg-[#F7F4EE] border border-[#E2DBD0] text-[#77736D] font-medium inline-flex items-center justify-center shadow-sm whitespace-nowrap`}
+        >
+          {item.isAvailable ? 'Available' : 'Out of Stock'}
+        </div>
+      </div>
+    );
+  }
 
   if (!item.isAvailable) {
     return (

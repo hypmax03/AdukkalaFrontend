@@ -64,7 +64,7 @@ export const MobileBottomNav: React.FC = () => {
     >
       <div
         ref={menuRef}
-        className={`relative grid ${isOperationsUser ? 'grid-cols-4' : 'grid-cols-3'} h-16 max-w-lg mx-auto px-1`}
+        className="relative grid grid-cols-3 h-16 max-w-lg mx-auto px-1"
       >
         <button
           type="button"
@@ -78,7 +78,7 @@ export const MobileBottomNav: React.FC = () => {
         >
           <div className="relative">
             <Home className="w-5 h-5" />
-            {cartCount > 0 && (
+            {!isOperationsUser && cartCount > 0 && (
               <span className="absolute -top-1.5 -right-2 bg-[#B69A63] text-[#20201E] text-[10px] font-mono font-bold min-w-[16px] h-4 px-1 rounded-full flex items-center justify-center">
                 {cartCount}
               </span>
@@ -87,44 +87,46 @@ export const MobileBottomNav: React.FC = () => {
           <span>Home</span>
         </button>
 
-        <button
-          type="button"
-          onClick={() => {
-            setAccountMenuOpen(false);
-            setActiveWorkspace('tracking');
-          }}
-          className={`relative flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors ${
-            activeWorkspace === 'tracking' ? 'text-[#596B45] font-semibold' : 'text-[#77736D]'
-          }`}
-        >
-          <div className="relative">
-            <ClipboardList className="w-5 h-5" />
-            {tableOrderCount > 0 && (
-              <span className="absolute -top-1.5 -right-2 bg-[#596B45] text-[#F7F4EE] text-[10px] font-mono font-bold min-w-[16px] h-4 px-1 rounded-full flex items-center justify-center">
-                {tableOrderCount}
-              </span>
-            )}
-          </div>
-          <span>Orders</span>
-        </button>
-
-        {isOperationsUser && authUser && (
+        {!isOperationsUser ? (
           <button
             type="button"
             onClick={() => {
               setAccountMenuOpen(false);
-              const dest = getPermittedRouteForRole(authUser.role);
-              setActiveWorkspace(dest.workspace, dest.ownerTab);
+              setActiveWorkspace('tracking');
             }}
             className={`relative flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors ${
-              activeWorkspace === 'owner' || activeWorkspace === 'waiter' || activeWorkspace === 'qr'
-                ? 'text-[#596B45] font-semibold'
-                : 'text-[#77736D]'
+              activeWorkspace === 'tracking' ? 'text-[#596B45] font-semibold' : 'text-[#77736D]'
             }`}
           >
-            <LayoutDashboard className="w-5 h-5" />
-            <span>Dashboard</span>
+            <div className="relative">
+              <ClipboardList className="w-5 h-5" />
+              {tableOrderCount > 0 && (
+                <span className="absolute -top-1.5 -right-2 bg-[#596B45] text-[#F7F4EE] text-[10px] font-mono font-bold min-w-[16px] h-4 px-1 rounded-full flex items-center justify-center">
+                  {tableOrderCount}
+                </span>
+              )}
+            </div>
+            <span>Orders</span>
           </button>
+        ) : (
+          authUser && (
+            <button
+              type="button"
+              onClick={() => {
+                setAccountMenuOpen(false);
+                const dest = getPermittedRouteForRole(authUser.role);
+                setActiveWorkspace(dest.workspace, dest.ownerTab);
+              }}
+              className={`relative flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors ${
+                activeWorkspace === 'owner' || activeWorkspace === 'waiter' || activeWorkspace === 'qr'
+                  ? 'text-[#596B45] font-semibold'
+                  : 'text-[#77736D]'
+              }`}
+            >
+              <LayoutDashboard className="w-5 h-5" />
+              <span>Dashboard</span>
+            </button>
+          )
         )}
 
         <button

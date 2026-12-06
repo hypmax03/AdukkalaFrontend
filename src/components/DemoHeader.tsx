@@ -165,7 +165,7 @@ export const DemoHeader: React.FC = () => {
       id: 'landing',
       label: 'Home',
       icon: <Home className="w-4 h-4" />,
-      badge: cartCount > 0 ? cartCount : undefined,
+      badge: !isOperationsUser && cartCount > 0 ? cartCount : undefined,
       badgeTone: 'gold',
       group: 'guest'
     },
@@ -180,7 +180,8 @@ export const DemoHeader: React.FC = () => {
             ? 'Live'
             : undefined,
       badgeTone: remainingSeconds > 0 ? 'gold' : 'olive',
-      group: 'guest'
+      group: 'guest',
+      roles: ['customer']
     },
     {
       id: 'waiter',
@@ -208,9 +209,13 @@ export const DemoHeader: React.FC = () => {
     }
   ];
 
-  const workspaces = allWorkspaces.filter(
-    (w) => w.group === 'guest' || (authUser && (!w.roles || w.roles.includes(authUser.role)))
-  );
+  const workspaces = allWorkspaces.filter((w) => {
+    if (w.id === 'tracking') {
+      // Customer Order tab is strictly for customers and public guest visitors
+      return !isOperationsUser;
+    }
+    return w.group === 'guest' || (authUser && (!w.roles || w.roles.includes(authUser.role)));
+  });
 
   const handleSelectWorkspace = (ws: WorkspaceType, tab?: OwnerTabType) => {
     setActiveWorkspace(ws, tab);
@@ -397,6 +402,14 @@ export const DemoHeader: React.FC = () => {
                     <LayoutDashboard className="w-4 h-4 text-[#B69A63]" />
                     <span>Dashboard</span>
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSelectWorkspace('waiter')}
+                    className="flex items-center gap-2 px-4 py-2 rounded-xl text-[14px] font-medium bg-white/[0.08] hover:bg-white/[0.15] text-[#F7F4EE] border border-white/15 transition-colors"
+                  >
+                    <BellRing className="w-4 h-4 text-[#B69A63]" />
+                    <span>Staff Station</span>
+                  </button>
                 </nav>
               )
             )}
@@ -465,55 +478,57 @@ export const DemoHeader: React.FC = () => {
                 )}
               </div>
 
-              <div className="relative" ref={tableMenuRef}>
-                <button
-                  type="button"
-                  onClick={() => setTableMenuOpen((prev) => !prev)}
-                  aria-expanded={tableMenuOpen}
-                  aria-haspopup="listbox"
-                  className="flex items-center gap-1.5 text-[13px] sm:text-[14px] bg-white/[0.07] hover:bg-white/[0.14] text-[#F7F4EE] px-3 sm:px-3.5 py-1.5 sm:py-2 rounded-xl border border-white/15 transition-colors font-medium whitespace-nowrap"
-                >
-                  <span
-                    className={`w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full ${
-                      tableDisplayLabel ? 'bg-[#B69A63]' : 'bg-white/40'
-                    }`}
-                  />
-                  <span>{tableDisplayLabel || 'Select Table'}</span>
-                  <ChevronDown
-                    className={`w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#B69A63] transition-transform ${
-                      tableMenuOpen ? 'rotate-180' : ''
-                    }`}
-                  />
-                </button>
+              {!isOperationsUser && (
+                <div className="relative" ref={tableMenuRef}>
+                  <button
+                    type="button"
+                    onClick={() => setTableMenuOpen((prev) => !prev)}
+                    aria-expanded={tableMenuOpen}
+                    aria-haspopup="listbox"
+                    className="flex items-center gap-1.5 text-[13px] sm:text-[14px] bg-white/[0.07] hover:bg-white/[0.14] text-[#F7F4EE] px-3 sm:px-3.5 py-1.5 sm:py-2 rounded-xl border border-white/15 transition-colors font-medium whitespace-nowrap"
+                  >
+                    <span
+                      className={`w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full ${
+                        tableDisplayLabel ? 'bg-[#B69A63]' : 'bg-white/40'
+                      }`}
+                    />
+                    <span>{tableDisplayLabel || 'Select Table'}</span>
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 sm:w-4 sm:h-4 text-[#B69A63] transition-transform ${
+                        tableMenuOpen ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
 
-                {tableMenuOpen && (
-                  <div className="absolute top-full right-0 mt-2.5 w-64 bg-[#20201E] border border-white/15 rounded-2xl shadow-2xl py-2.5 z-50">
-                    <div className="px-4 py-2.5 text-[12px] uppercase tracking-[0.16em] font-semibold text-[#B69A63] border-b border-white/10">
-                      Select Dining Table
+                  {tableMenuOpen && (
+                    <div className="absolute top-full right-0 mt-2.5 w-64 bg-[#20201E] border border-white/15 rounded-2xl shadow-2xl py-2.5 z-50">
+                      <div className="px-4 py-2.5 text-[12px] uppercase tracking-[0.16em] font-semibold text-[#B69A63] border-b border-white/10">
+                        Select Dining Table
+                      </div>
+                      <div className="max-h-72 overflow-y-auto py-1.5">
+                        {tables.map((t) => (
+                          <button
+                            key={t.id}
+                            type="button"
+                            onClick={() => {
+                              setCurrentTable(t.id);
+                              setTableMenuOpen(false);
+                            }}
+                            className={`w-full text-left px-4 py-2.5 text-[14px] flex items-center justify-between transition-colors ${
+                              currentTable === t.id
+                                ? 'bg-[#596B45]/45 text-[#F7F4EE] font-semibold'
+                                : 'text-[#D6D0C4] hover:bg-white/[0.07]'
+                            }`}
+                          >
+                            <span>{formatTableLabel(t.id)}</span>
+                            <span className="text-[12px] text-[#A9A39A]">{t.section}</span>
+                          </button>
+                        ))}
+                      </div>
                     </div>
-                    <div className="max-h-72 overflow-y-auto py-1.5">
-                      {tables.map((t) => (
-                        <button
-                          key={t.id}
-                          type="button"
-                          onClick={() => {
-                            setCurrentTable(t.id);
-                            setTableMenuOpen(false);
-                          }}
-                          className={`w-full text-left px-4 py-2.5 text-[14px] flex items-center justify-between transition-colors ${
-                            currentTable === t.id
-                              ? 'bg-[#596B45]/45 text-[#F7F4EE] font-semibold'
-                              : 'text-[#D6D0C4] hover:bg-white/[0.07]'
-                          }`}
-                        >
-                          <span>{formatTableLabel(t.id)}</span>
-                          <span className="text-[12px] text-[#A9A39A]">{t.section}</span>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </div>
+                  )}
+                </div>
+              )}
 
               {!isSimplifiedLandingHeader && isOperationsUser && authUser && (
                 <div className="relative hidden lg:block" ref={toolsMenuRef}>

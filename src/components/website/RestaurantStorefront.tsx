@@ -57,6 +57,8 @@ export const RestaurantStorefront: React.FC<RestaurantStorefrontProps> = ({
   simplifiedDesktop = false
 }) => {
   const {
+    authUser,
+    getPermittedRouteForRole,
     websiteConfig,
     categories: categoryObjects,
     menuItems,
@@ -93,6 +95,9 @@ export const RestaurantStorefront: React.FC<RestaurantStorefrontProps> = ({
     setRequestedDietary
   } = useDemo();
   const cartQuantity = cart.reduce((total, item) => total + item.quantity, 0);
+  const isOperationsUser = Boolean(
+    authUser && ['admin', 'manager', 'staff'].includes(authUser.role)
+  );
 
   const selectedCategory = requestedMenuCategory || 'All';
   const selectedCollection = requestedCollection;
@@ -1564,16 +1569,30 @@ export const RestaurantStorefront: React.FC<RestaurantStorefrontProps> = ({
                       className="btn-editorial-primary w-full"
                     >
                       <UtensilsCrossed className="w-5 h-5" />
-                      <span>Browse &amp; Order From Menu</span>
+                      <span>{isOperationsUser ? 'Browse Menu Catalog' : 'Browse & Order From Menu'}</span>
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => setActiveWorkspace('tracking')}
-                      className="w-full py-4 px-7 rounded-[10px] border border-white/25 hover:bg-white/10 text-[#F7F4EE] text-[15px] font-medium flex items-center justify-center gap-2.5 transition-colors"
-                    >
-                      <MessageCircle className="w-5 h-5 text-[#B69A63]" />
-                      <span>Track Order &amp; Table Concierge</span>
-                    </button>
+                    {isOperationsUser && authUser ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const dest = getPermittedRouteForRole(authUser.role);
+                          setActiveWorkspace(dest.workspace, dest.ownerTab);
+                        }}
+                        className="w-full py-4 px-7 rounded-[10px] border border-white/25 hover:bg-white/10 text-[#F7F4EE] text-[15px] font-medium flex items-center justify-center gap-2.5 transition-colors"
+                      >
+                        <MessageCircle className="w-5 h-5 text-[#B69A63]" />
+                        <span>Open Operations Dashboard</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setActiveWorkspace('tracking')}
+                        className="w-full py-4 px-7 rounded-[10px] border border-white/25 hover:bg-white/10 text-[#F7F4EE] text-[15px] font-medium flex items-center justify-center gap-2.5 transition-colors"
+                      >
+                        <MessageCircle className="w-5 h-5 text-[#B69A63]" />
+                        <span>Track Order &amp; Table Concierge</span>
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>
@@ -1672,13 +1691,26 @@ export const RestaurantStorefront: React.FC<RestaurantStorefrontProps> = ({
                     </button>
                   </li>
                   <li>
-                    <button
-                      type="button"
-                      onClick={() => setActiveWorkspace('tracking')}
-                      className="hover:text-[#F7F4EE] transition-colors"
-                    >
-                      Order Concierge
-                    </button>
+                    {isOperationsUser && authUser ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const dest = getPermittedRouteForRole(authUser.role);
+                          setActiveWorkspace(dest.workspace, dest.ownerTab);
+                        }}
+                        className="hover:text-[#F7F4EE] transition-colors"
+                      >
+                        Operations Dashboard
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setActiveWorkspace('tracking')}
+                        className="hover:text-[#F7F4EE] transition-colors"
+                      >
+                        Order Concierge
+                      </button>
+                    )}
                   </li>
                 </ul>
               </div>
@@ -1718,8 +1750,8 @@ export const RestaurantStorefront: React.FC<RestaurantStorefrontProps> = ({
         )}
       </div>
 
-      {/* Floating View Order bar on Homepage (Mobile, Tablet, Desktop) */}
-      {cartQuantity > 0 && (
+      {/* Floating View Order bar on Homepage (Customers & Public Guests Only) */}
+      {!isOperationsUser && cartQuantity > 0 && (
         <div className="fixed bottom-[70px] left-3 right-3 lg:bottom-5 lg:left-5 lg:right-5 max-w-2xl mx-auto z-30">
           <div className="bg-[#20201E] text-[#F7F4EE] p-3.5 sm:p-5 rounded-2xl shadow-2xl border border-[#B69A63]/45 flex items-center justify-between gap-2.5 sm:gap-3">
             <div className="flex items-center gap-3 min-w-0">
@@ -1762,18 +1794,6 @@ export const RestaurantStorefront: React.FC<RestaurantStorefrontProps> = ({
         </div>
       )}
 
-      <MyTableOrdersDialog
-        open={myOrdersModalOpen}
-        onClose={() => setMyOrdersModalOpen(false)}
-        currentTable={currentTable}
-        tableOrders={tableOrders}
-        onTrackOrder={(orderId) => {
-          setActiveOrderId(orderId);
-          setMyOrdersModalOpen(false);
-          setActiveWorkspace('tracking');
-        }}
-      />
-
       <FoodDetailDialog
         key={`detail-${detailItem?.id ?? 'closed'}`}
         item={detailItem}
@@ -1793,26 +1813,42 @@ export const RestaurantStorefront: React.FC<RestaurantStorefrontProps> = ({
         onSubmit={submitFoodRating}
       />
 
-      <TableOrderDialog
-        key={`home-order-${orderModalOpen ? 'open' : 'closed'}`}
-        open={orderModalOpen}
-        onClose={() => setOrderModalOpen(false)}
-        cart={cart}
-        currentTable={currentTable}
-        tables={tables}
-        onChangeTable={setCurrentTable}
-        onAddItem={(item, qty) => addToCart(item, qty)}
-        onUpdateQty={updateCartQuantity}
-        onRemoveItem={removeFromCart}
-        cartTotal={cartTotal}
-        cartTax={cartTax}
-        cartGrandTotal={cartGrandTotal}
-        guestProfile={guestProfile}
-        menuItems={menuItems}
-        onSubmitOrder={handleOrderSubmit}
-        onSwitchPendingToCounter={handleSwitchPendingToCounter}
-        isSubmitting={isSubmitting}
-      />
+      {!isOperationsUser && (
+        <>
+          <MyTableOrdersDialog
+            open={myOrdersModalOpen}
+            onClose={() => setMyOrdersModalOpen(false)}
+            currentTable={currentTable}
+            tableOrders={tableOrders}
+            onTrackOrder={(orderId) => {
+              setActiveOrderId(orderId);
+              setMyOrdersModalOpen(false);
+              setActiveWorkspace('tracking');
+            }}
+          />
+
+          <TableOrderDialog
+            key={`home-order-${orderModalOpen ? 'open' : 'closed'}`}
+            open={orderModalOpen}
+            onClose={() => setOrderModalOpen(false)}
+            cart={cart}
+            currentTable={currentTable}
+            tables={tables}
+            onChangeTable={setCurrentTable}
+            onAddItem={(item, qty) => addToCart(item, qty)}
+            onUpdateQty={updateCartQuantity}
+            onRemoveItem={removeFromCart}
+            cartTotal={cartTotal}
+            cartTax={cartTax}
+            cartGrandTotal={cartGrandTotal}
+            guestProfile={guestProfile}
+            menuItems={menuItems}
+            onSubmitOrder={handleOrderSubmit}
+            onSwitchPendingToCounter={handleSwitchPendingToCounter}
+            isSubmitting={isSubmitting}
+          />
+        </>
+      )}
     </div>
   );
 };
