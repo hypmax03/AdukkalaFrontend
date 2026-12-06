@@ -16,7 +16,11 @@ import type {
   UserRole,
   CustomerDishRating,
   FoodReviewRecord,
-  NotificationPopup
+  NotificationPopup,
+  NotificationPopupAction,
+  StaffCallRecord,
+  StaffStationResponse,
+  AnalyticsResponse
 } from '../types';
 import {
   INITIAL_CATEGORIES,
@@ -39,6 +43,8 @@ import {
   type ReviewSubmittedPayload,
   type SettingsUpdatedPayload,
   type SocketConnectionState,
+  type StaffCallPayload,
+  type StaffStationSyncPayload,
   type TableUpdatedPayload
 } from '../utils/socket';
 
@@ -85,19 +91,36 @@ interface DemoContextType {
   authUser: AuthUser | null;
   authLoading: boolean;
   loginStaff: (identifier: string, password: string) => Promise<{ ok: boolean; error?: string; user?: AuthUser }>;
+  requestPhoneOtp: (phone: string) => Promise<{
+    ok: boolean;
+    cooldownSeconds?: number;
+    expiresInSeconds?: number;
+    error?: string;
+  }>;
+  verifyPhoneOtp: (phone: string, otp: string) => Promise<{ ok: boolean; error?: string; user?: AuthUser }>;
+  updateMyPhone: (phone: string) => Promise<ActionResult>;
   registerCustomer: (payload: {
     name: string;
     username?: string;
     email: string;
+    phone?: string;
     password: string;
   }) => Promise<{ ok: boolean; error?: string; user?: AuthUser }>;
   logoutStaff: () => Promise<void>;
   refreshAuth: () => Promise<AuthUser | null>;
   staffUsers: AuthUser[];
   loadStaffUsers: () => Promise<void>;
-  createStaffUser: (payload: { name: string; username?: string; email: string; password: string; role: UserRole }) => Promise<{ ok: boolean; error?: string }>;
+  createStaffUser: (payload: {
+    name: string;
+    username?: string;
+    email: string;
+    phone?: string;
+    password: string;
+    role: UserRole;
+  }) => Promise<{ ok: boolean; error?: string }>;
   toggleStaffUserStatus: (userId: string) => Promise<void>;
   updateStaffUserRole: (userId: string, role: 'customer' | 'manager' | 'staff') => Promise<void>;
+  updateStaffUserPhone: (userId: string, phone: string) => Promise<ActionResult>;
 
   // Table & Menu Selection
   currentTable: string;
@@ -126,6 +149,7 @@ interface DemoContextType {
   addMenuItem: (item: Omit<MenuItem, 'id'>) => Promise<ActionResult>;
   updateMenuItem: (id: string, updates: Partial<MenuItem>) => Promise<ActionResult>;
   deleteMenuItem: (id: string) => Promise<ActionResult>;
+  restoreMenuItem: (id: string) => Promise<ActionResult>;
   toggleItemAvailability: (id: string) => Promise<ActionResult>;
   toggleItemBestseller: (id: string) => Promise<ActionResult>;
   updateMenuItemPrice: (id: string, newPrice: number) => Promise<ActionResult>;
@@ -158,6 +182,8 @@ interface DemoContextType {
     paymentMethod?: 'PAY_AT_COUNTER' | 'RAZORPAY';
     orderType?: 'dine-in' | 'pickup' | 'delivery';
     tableNumber?: string;
+    customerName?: string;
+    customerPhone?: string;
     specialInstructions?: string;
     idempotencyKey?: string;
   }) => Promise<PlaceOrderResult>;
@@ -215,11 +241,39 @@ interface DemoContextType {
     error?: string;
   }>;
 
+  // Staff Calls & Staff Station Archive
+  staffCalls: StaffCallRecord[];
+  activeTableCall: StaffCallRecord | null;
+  loadStaffCalls: () => Promise<void>;
+  loadTableStaffCall: (tableId?: string) => Promise<void>;
+  requestStaffCall: (payload?: {
+    tableNumber?: string;
+    customerName?: string;
+    customerPhone?: string;
+    orderNumber?: string;
+    note?: string;
+  }) => Promise<{ ok: boolean; staffCall?: StaffCallRecord; deduplicated?: boolean; error?: string }>;
+  acknowledgeStaffCall: (callId: string) => Promise<ActionResult>;
+  resolveStaffCall: (callId: string) => Promise<ActionResult>;
+  staffStationData: StaffStationResponse;
+  staffStationLoading: boolean;
+  loadStaffStationTickets: () => Promise<void>;
+
+  // Analytics
+  analyticsData: AnalyticsResponse | null;
+  analyticsLoading: boolean;
+  analyticsVersion: number;
+  loadAnalytics: (params?: { range?: string; from?: string; to?: string }) => Promise<void>;
+
   // Utilities & Notifications
   socketStatus: SocketConnectionState;
   resetDemoData: () => void;
   toastMessage: string | null;
-  showToast: (msg: string) => void;
+  toastAction: NotificationPopupAction | null;
+  showToast: (
+    msg: string,
+    options?: { action?: NotificationPopupAction; durationMs?: number }
+  ) => void;
   dismissToast: () => void;
   notificationPopup: NotificationPopup | null;
   showNotificationPopup: (popup: NotificationPopup) => void;
@@ -264,7 +318,6 @@ export function routeRolesFor(
   if (ws === 'profile') return ['customer', 'admin', 'manager', 'staff'];
   if (ws === 'waiter') return ['admin', 'manager', 'staff'];
   if (ws === 'qr') return ['admin', 'manager'];
-  if (ws === 'website') return ['admin'];
   if (ws === 'owner') {
     if (ownerTab === 'menu' || ownerTab === 'reviews') return ['admin', 'manager'];
     if (ownerTab === 'orders') return ['admin', 'manager', 'staff'];
@@ -281,7 +334,6 @@ export function workspaceToPath(ws: WorkspaceType, ownerTab: OwnerTabType = 'ove
   if (ws === 'unauthorized') return '/unauthorized';
   if (ws === 'waiter') return '/staff/dashboard';
   if (ws === 'qr') return '/admin/tables';
-  if (ws === 'website') return '/website';
   if (ws === 'owner') {
     if (ownerTab === 'orders') return '/admin/orders';
     if (ownerTab === 'menu') return '/admin/foods';
@@ -381,9 +433,6 @@ function parseLocationRoute(): {
   if (pathname === '/admin/settings') {
     return { workspace: 'owner', ownerTab: 'settings', tableParam, isExplicitProtectedUrl: true, pathRoleOverride: ['admin'], redirectHomeUrl: null };
   }
-  if (pathname === '/website') {
-    return { workspace: 'website', ownerTab: 'overview', tableParam, isExplicitProtectedUrl: true, pathRoleOverride: ['admin'], redirectHomeUrl: null };
-  }
   if (pathname === '/profile' || pathname.startsWith('/profile/') || pathname === '/account' || pathname.startsWith('/account/')) {
     return { workspace: 'profile', ownerTab: 'overview', tableParam, isExplicitProtectedUrl: true, pathRoleOverride: ['customer', 'admin', 'manager', 'staff'], redirectHomeUrl: null };
   }
@@ -410,7 +459,6 @@ function parseLocationRoute(): {
     'waiter',
     'owner',
     'qr',
-    'website',
     'login',
     'unauthorized'
   ];
@@ -503,6 +551,18 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
     'all' | 'veg' | 'non-veg' | 'bestseller' | 'special' | null
   >(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [toastAction, setToastAction] = useState<NotificationPopupAction | null>(null);
+  const [staffCalls, setStaffCalls] = useState<StaffCallRecord[]>([]);
+  const [activeTableCall, setActiveTableCall] = useState<StaffCallRecord | null>(null);
+  const [staffStationData, setStaffStationData] = useState<StaffStationResponse>({
+    liveTickets: [],
+    servedHistory: [],
+    archivedTickets: []
+  });
+  const [staffStationLoading, setStaffStationLoading] = useState<boolean>(false);
+  const [analyticsData, setAnalyticsData] = useState<AnalyticsResponse | null>(null);
+  const [analyticsLoading, setAnalyticsLoading] = useState<boolean>(false);
+  const [analyticsVersion, setAnalyticsVersion] = useState<number>(0);
   const [notificationPopup, setNotificationPopup] = useState<NotificationPopup | null>(null);
   const [socketStatus, setSocketStatus] = useState<SocketConnectionState>('disconnected');
   const toastTimerRef = useRef<number | null>(null);
@@ -534,18 +594,25 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
       toastTimerRef.current = null;
     }
     setToastMessage(null);
+    setToastAction(null);
   }, []);
 
-  const showToast = useCallback((msg: string) => {
-    if (toastTimerRef.current) {
-      window.clearTimeout(toastTimerRef.current);
-    }
-    setToastMessage(msg);
-    toastTimerRef.current = window.setTimeout(() => {
-      setToastMessage((prev) => (prev === msg ? null : prev));
-      toastTimerRef.current = null;
-    }, 3800);
-  }, []);
+  const showToast = useCallback(
+    (msg: string, options?: { action?: NotificationPopupAction; durationMs?: number }) => {
+      if (toastTimerRef.current) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+      setToastMessage(msg);
+      setToastAction(options?.action || null);
+      const duration = options?.durationMs ?? (options?.action ? 10000 : 3800);
+      toastTimerRef.current = window.setTimeout(() => {
+        setToastMessage((prev) => (prev === msg ? null : prev));
+        setToastAction((prev) => (prev === (options?.action || null) ? null : prev));
+        toastTimerRef.current = null;
+      }, duration);
+    },
+    []
+  );
 
   const showNotificationPopup = useCallback((popup: NotificationPopup) => {
     setNotificationPopup(popup);
@@ -560,11 +627,8 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (role === 'admin') {
         return { workspace: 'owner', ownerTab: 'overview', path: '/admin/dashboard' };
       }
-      if (role === 'manager') {
+      if (role === 'manager' || role === 'staff') {
         return { workspace: 'owner', ownerTab: 'orders', path: '/admin/orders' };
-      }
-      if (role === 'staff') {
-        return { workspace: 'waiter', path: '/staff/dashboard' };
       }
       return { workspace: 'profile', path: '/profile' };
     },
@@ -709,6 +773,9 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setAuthUser(null);
     setMyOrders([]);
     setStaffUsers([]);
+    setStaffCalls([]);
+    setStaffStationData({ liveTickets: [], servedHistory: [], archivedTickets: [] });
+    setAnalyticsData(null);
     setFoodReviews([]);
     setPathRoleOverride(null);
     refreshSocketAuthSession();
@@ -832,6 +899,82 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, [showToast]);
 
+  const loadStaffCalls = useCallback(async (userOverride?: AuthUser | null) => {
+    const activeUser = userOverride !== undefined ? userOverride : authUserRef.current;
+    if (!activeUser || !['admin', 'manager', 'staff'].includes(activeUser.role)) {
+      setStaffCalls([]);
+      return;
+    }
+    try {
+      const res = await apiRequest<{ staffCalls: StaffCallRecord[] }>('/api/staff-calls');
+      setStaffCalls(res.staffCalls || []);
+    } catch {
+      // silent for background call sync
+    }
+  }, []);
+
+  const loadTableStaffCall = useCallback(async (tableIdOverride?: string) => {
+    const targetTable = (tableIdOverride ?? currentTableRef.current).trim();
+    if (!targetTable) {
+      setActiveTableCall(null);
+      return;
+    }
+    try {
+      const res = await apiRequest<{ activeCall: StaffCallRecord | null }>(
+        `/api/staff-calls/table/${encodeURIComponent(targetTable)}`
+      );
+      setActiveTableCall(res.activeCall || null);
+    } catch {
+      // silent
+    }
+  }, []);
+
+  const loadStaffStationTickets = useCallback(async (userOverride?: AuthUser | null) => {
+    const activeUser = userOverride !== undefined ? userOverride : authUserRef.current;
+    if (!activeUser || !['admin', 'manager', 'staff'].includes(activeUser.role)) {
+      setStaffStationData({ liveTickets: [], servedHistory: [], archivedTickets: [] });
+      return;
+    }
+    setStaffStationLoading(true);
+    try {
+      const res = await apiRequest<StaffStationResponse>('/api/orders/staff-station');
+      setStaffStationData({
+        liveTickets: res.liveTickets || [],
+        servedHistory: res.servedHistory || [],
+        archivedTickets: res.archivedTickets || [],
+        serverNow: res.serverNow
+      });
+    } catch {
+      // silent
+    } finally {
+      setStaffStationLoading(false);
+    }
+  }, []);
+
+  const loadAnalytics = useCallback(
+    async (params?: { range?: string; from?: string; to?: string }) => {
+      const activeUser = authUserRef.current;
+      if (!activeUser || activeUser.role !== 'admin') return;
+      setAnalyticsLoading(true);
+      try {
+        const qs = new URLSearchParams();
+        if (params?.range) qs.set('range', params.range);
+        if (params?.from) qs.set('from', params.from);
+        if (params?.to) qs.set('to', params.to);
+        const query = qs.toString();
+        const res = await apiRequest<AnalyticsResponse>(
+          `/api/orders/analytics${query ? `?${query}` : ''}`
+        );
+        setAnalyticsData(res);
+      } catch (err) {
+        if (err instanceof ApiError) showToast(err.message);
+      } finally {
+        setAnalyticsLoading(false);
+      }
+    },
+    [showToast]
+  );
+
   // Initial hydrate from MongoDB API (runs once per provider mount; never re-fires on table/auth changes)
   useEffect(() => {
     if (hasBootstrappedRef.current) return;
@@ -881,6 +1024,12 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setMyRatings(myRatingsRes.ratings);
       }
       await refreshOrders(meUser);
+      if (meUser && ['admin', 'manager', 'staff'].includes(meUser.role)) {
+        void loadStaffCalls(meUser);
+        void loadStaffStationTickets(meUser);
+      } else if (currentTableRef.current) {
+        void loadTableStaffCall(currentTableRef.current);
+      }
       connectSocket();
     })();
 
@@ -944,6 +1093,15 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
         ) {
           void loadFoodReviews();
         }
+        if (
+          authUserRef.current &&
+          ['admin', 'manager', 'staff'].includes(authUserRef.current.role)
+        ) {
+          void loadStaffCalls(authUserRef.current);
+          void loadStaffStationTickets(authUserRef.current);
+        } else if (currentTableRef.current) {
+          void loadTableStaffCall(currentTableRef.current);
+        }
       }
     };
 
@@ -976,6 +1134,7 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const isOps = Boolean(activeUser && ['admin', 'manager', 'staff'].includes(activeUser.role));
 
       if (isOps) {
+        setAnalyticsVersion((v) => v + 1);
         setOrders((prev) => {
           const alreadyKnown = prev.some((o) => o.id === incoming.id);
           if (eventName === 'order:created' && !alreadyKnown) {
@@ -983,6 +1142,7 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
           }
           return upsertOrderRecord(prev, incoming);
         });
+        void loadStaffStationTickets(activeUser);
         return;
       }
 
@@ -1016,8 +1176,10 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const isOps = Boolean(activeUser && ['admin', 'manager', 'staff'].includes(activeUser.role));
 
       if (isOps) {
+        setAnalyticsVersion((v) => v + 1);
         setOrders((prev) => upsertOrderRecord(prev, cancelled));
         showToast(`Order #${cancelled.id} cancelled by customer.`);
+        void loadStaffStationTickets(activeUser);
       } else {
         setOrders((prev) => prev.filter((o) => o.id !== cancelled.id));
         setMyOrders((prev) => prev.filter((o) => o.id !== cancelled.id));
@@ -1091,11 +1253,50 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
         );
         return;
       }
+      if (payload?.action === 'item_restored' && payload.item) {
+        setMenuItems((prev) =>
+          prev.some((m) => m.id === payload.item!.id) ? prev : [payload.item!, ...prev]
+        );
+        return;
+      }
       if (payload?.action === 'item_deleted' && payload.itemId) {
         setMenuItems((prev) => prev.filter((m) => m.id !== payload.itemId));
         return;
       }
       void refreshMenuCatalog();
+    };
+
+    const onStaffCallCreated = (payload: StaffCallPayload) => {
+      if (!payload?.staffCall || markEventSeen(payload.eventId)) return;
+      const call = payload.staffCall;
+      const activeUser = authUserRef.current;
+      const isOps = Boolean(activeUser && ['admin', 'manager', 'staff'].includes(activeUser.role));
+      if (isOps) {
+        setStaffCalls((prev) => [call, ...prev.filter((c) => c.id !== call.id)]);
+        showToast(`Table ${call.tableNumber} called for staff assistance.`);
+      }
+      if (call.tableNumber === currentTableRef.current) {
+        setActiveTableCall(call.status === 'resolved' ? null : call);
+      }
+    };
+
+    const onStaffCallUpdated = (payload: StaffCallPayload) => {
+      if (!payload?.staffCall || markEventSeen(payload.eventId)) return;
+      const call = payload.staffCall;
+      setStaffCalls((prev) => {
+        const exists = prev.some((c) => c.id === call.id);
+        return exists ? prev.map((c) => (c.id === call.id ? call : c)) : [call, ...prev];
+      });
+      if (call.tableNumber === currentTableRef.current) {
+        setActiveTableCall(call.status === 'resolved' ? null : call);
+      }
+    };
+
+    const onStaffTicketsSynced = (payload: StaffStationSyncPayload) => {
+      if (markEventSeen(payload?.eventId)) return;
+      if (authUserRef.current && ['admin', 'manager', 'staff'].includes(authUserRef.current.role)) {
+        void loadStaffStationTickets(authUserRef.current);
+      }
     };
 
     const onTableUpdated = (payload: TableUpdatedPayload) => {
@@ -1125,6 +1326,9 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
     socket.on('menu:updated', onMenuUpdated);
     socket.on('table:updated', onTableUpdated);
     socket.on('settings:updated', onSettingsUpdated);
+    socket.on('staff_call:created', onStaffCallCreated);
+    socket.on('staff_call:updated', onStaffCallUpdated);
+    socket.on('staff:tickets_synced', onStaffTicketsSynced);
 
     const channel =
       typeof window !== 'undefined' && 'BroadcastChannel' in window
@@ -1177,6 +1381,9 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
       socket.off('menu:updated', onMenuUpdated);
       socket.off('table:updated', onTableUpdated);
       socket.off('settings:updated', onSettingsUpdated);
+      socket.off('staff_call:created', onStaffCallCreated);
+      socket.off('staff_call:updated', onStaffCallUpdated);
+      socket.off('staff:tickets_synced', onStaffTicketsSynced);
       clearInterval(timer);
       channel?.removeEventListener('message', handleBroadcast);
       channel?.close();
@@ -1184,7 +1391,17 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
         document.removeEventListener('visibilitychange', handleVisibility);
       }
     };
-  }, [authUser, activeWorkspace, loadFoodReviews, refreshMenuCatalog, refreshOrders, showToast]);
+  }, [
+    authUser,
+    activeWorkspace,
+    loadFoodReviews,
+    loadStaffCalls,
+    loadStaffStationTickets,
+    loadTableStaffCall,
+    refreshMenuCatalog,
+    refreshOrders,
+    showToast
+  ]);
 
   const notifyOrderSync = useCallback(() => {
     if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
@@ -1204,8 +1421,13 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (!authUser) {
         void refreshOrders(null, normalized);
       }
+      if (normalized) {
+        void loadTableStaffCall(normalized);
+      } else {
+        setActiveTableCall(null);
+      }
     },
-    [authUser, ownerTab, refreshOrders, requestedWorkspace, syncBrowserUrl]
+    [authUser, loadTableStaffCall, ownerTab, refreshOrders, requestedWorkspace, syncBrowserUrl]
   );
 
   const completeAuthenticatedSession = async (user: AuthUser, greetingVerb = 'Signed in') => {
@@ -1213,6 +1435,10 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setAuthLoading(false);
     refreshSocketAuthSession();
     await refreshOrders(user);
+    if (['admin', 'manager', 'staff'].includes(user.role)) {
+      void loadStaffCalls(user);
+      void loadStaffStationTickets(user);
+    }
 
     // Navigate to intended path if authorized, otherwise user's permitted dashboard/profile
     let nextWs: WorkspaceType;
@@ -1264,10 +1490,65 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
+  const requestPhoneOtp = async (phone: string) => {
+    try {
+      const data = await apiRequest<{
+        ok: boolean;
+        cooldownSeconds?: number;
+        expiresInSeconds?: number;
+      }>('/api/auth/otp/request', {
+        method: 'POST',
+        body: JSON.stringify({ phone: phone.trim() })
+      });
+      return {
+        ok: true,
+        cooldownSeconds: data.cooldownSeconds ?? 60,
+        expiresInSeconds: data.expiresInSeconds ?? 300
+      };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Unable to send OTP.';
+      return { ok: false, error: message };
+    }
+  };
+
+  const verifyPhoneOtp = async (phone: string, otp: string) => {
+    try {
+      const data = await apiRequest<{ user: AuthUser; token?: string }>('/api/auth/otp/verify', {
+        method: 'POST',
+        body: JSON.stringify({ phone: phone.trim(), otp: otp.trim() })
+      });
+      if (data.token) {
+        setAuthToken(data.token);
+      }
+      await completeAuthenticatedSession(data.user, 'Signed in');
+      return { ok: true, user: data.user };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Invalid or expired OTP.';
+      return { ok: false, error: message };
+    }
+  };
+
+  const updateMyPhone = async (phone: string): Promise<ActionResult> => {
+    try {
+      const res = await apiRequest<{ user: AuthUser }>('/api/auth/me/phone', {
+        method: 'PATCH',
+        body: JSON.stringify({ phone: phone.trim() })
+      });
+      setAuthUser(res.user);
+      showToast(res.user.phone ? 'Mobile number saved.' : 'Mobile number removed.');
+      return { ok: true };
+    } catch (err) {
+      const msg = getActionErrorMessage(err, 'Unable to update mobile number.');
+      if (msg) showToast(msg);
+      return { ok: false, error: msg || undefined };
+    }
+  };
+
   const registerCustomer = async (payload: {
     name: string;
     username?: string;
     email: string;
+    phone?: string;
     password: string;
   }) => {
     try {
@@ -1275,6 +1556,7 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
         name: payload.name.trim(),
         email: payload.email.trim().toLowerCase(),
         password: payload.password,
+        ...(payload.phone?.trim() ? { phone: payload.phone.trim() } : {}),
         ...(payload.username?.trim() ? { username: payload.username.trim() } : {})
       };
       const data = await apiRequest<{ user: AuthUser; token?: string }>('/api/auth/register', {
@@ -1302,6 +1584,9 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setAuthUser(null);
     setMyOrders([]);
     setStaffUsers([]);
+    setStaffCalls([]);
+    setStaffStationData({ liveTickets: [], servedHistory: [], archivedTickets: [] });
+    setAnalyticsData(null);
     setFoodReviews([]);
     setIntendedPath(null);
     setPathRoleOverride(null);
@@ -1332,6 +1617,7 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
     name: string;
     username?: string;
     email: string;
+    phone?: string;
     password: string;
     role: UserRole;
   }) => {
@@ -1341,6 +1627,7 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
         email: payload.email.trim().toLowerCase(),
         password: payload.password,
         role: payload.role,
+        ...(payload.phone?.trim() ? { phone: payload.phone.trim() } : {}),
         ...(payload.username?.trim() ? { username: payload.username.trim() } : {})
       };
       const res = await apiRequest<{ user: AuthUser }>('/api/users', {
@@ -1379,6 +1666,22 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
       showToast(`Updated ${res.user.name} role to ${res.user.role.toUpperCase()}`);
     } catch (err) {
       if (err instanceof ApiError) showToast(err.message);
+    }
+  };
+
+  const updateStaffUserPhone = async (userId: string, phone: string): Promise<ActionResult> => {
+    try {
+      const res = await apiRequest<{ user: AuthUser }>(`/api/users/${userId}/phone`, {
+        method: 'PATCH',
+        body: JSON.stringify({ phone: phone.trim() })
+      });
+      setStaffUsers((prev) => prev.map((u) => (u.id === userId ? res.user : u)));
+      showToast(`Updated mobile number for ${res.user.name}`);
+      return { ok: true };
+    } catch (err) {
+      const msg = getActionErrorMessage(err, 'Failed to update mobile number.');
+      if (msg) showToast(msg);
+      return { ok: false, error: msg || undefined };
     }
   };
 
@@ -1552,12 +1855,44 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
+  const restoreMenuItem = useCallback(
+    async (id: string): Promise<ActionResult> => {
+      try {
+        const res = await apiRequest<{ item: MenuItem }>(`/api/menu/${id}/restore`, {
+          method: 'POST'
+        });
+        setMenuItems((prev) =>
+          prev.some((m) => m.id === res.item.id)
+            ? prev.map((m) => (m.id === res.item.id ? res.item : m))
+            : [res.item, ...prev]
+        );
+        showToast(`Restored "${res.item.name}" to menu.`);
+        return { ok: true };
+      } catch (err) {
+        const msg = getActionErrorMessage(err, 'Undo window expired. Unable to restore dish.');
+        if (msg) showToast(msg);
+        return { ok: false, error: msg || undefined };
+      }
+    },
+    [showToast]
+  );
+
   const deleteMenuItem = async (id: string): Promise<ActionResult> => {
     try {
-      await apiRequest(`/api/menu/${id}`, { method: 'DELETE' });
+      const res = await apiRequest<{ undoExpiresInSeconds?: number }>(`/api/menu/${id}`, {
+        method: 'DELETE'
+      });
       setMenuItems((prev) => prev.filter((m) => m.id !== id));
       setCart((prev) => prev.filter((ci) => ci.menuItem.id !== id));
-      showToast('Dish removed from menu.');
+      showToast('Dish deleted', {
+        durationMs: (res?.undoExpiresInSeconds ?? 30) * 1000,
+        action: {
+          label: 'Undo',
+          onClick: () => {
+            void restoreMenuItem(id);
+          }
+        }
+      });
       return { ok: true };
     } catch (err) {
       const msg = getActionErrorMessage(err, 'Failed to delete dish.');
@@ -1669,12 +2004,16 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const placeOrder = async ({
     paymentMethod = 'PAY_AT_COUNTER',
     tableNumber,
+    customerName,
+    customerPhone,
     specialInstructions,
     idempotencyKey
   }: {
     paymentMethod?: 'PAY_AT_COUNTER' | 'RAZORPAY';
     orderType?: 'dine-in' | 'pickup' | 'delivery';
     tableNumber?: string;
+    customerName?: string;
+    customerPhone?: string;
     specialInstructions?: string;
     idempotencyKey?: string;
   } = {}): Promise<PlaceOrderResult> => {
@@ -1686,6 +2025,17 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
       return { ok: false, error: 'Please add at least one dish before placing an order.' };
     }
 
+    const menuLookup = new Map(menuItems.map((m) => [m.id, m]));
+    const unavailableItem = validItems.find((ci) => {
+      const liveItem = menuLookup.get(ci.menuItem.id);
+      return !liveItem || !liveItem.isAvailable;
+    });
+    if (unavailableItem) {
+      const msg = `${unavailableItem.menuItem.name} is currently Out of Stock. Please remove it from your order.`;
+      showToast(msg);
+      return { ok: false, error: msg };
+    }
+
     const targetTable = (tableNumber || currentTable).trim();
     if (!targetTable) {
       const msg = 'Please select your dining table before placing an order.';
@@ -1694,6 +2044,8 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
     pendingSubmitRef.current = true;
     try {
+      const resolvedPhone = (customerPhone ?? authUser?.phone ?? guestProfile.phone ?? '').trim();
+      const resolvedName = (customerName ?? authUser?.name ?? guestProfile.name ?? '').trim();
       const data = await apiRequest<{ order: Order; deduplicated?: boolean }>('/api/orders', {
         method: 'POST',
         body: JSON.stringify({
@@ -1704,6 +2056,8 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
             quantity: ci.quantity,
             notes: ci.notes
           })),
+          ...(resolvedName ? { customerName: resolvedName } : {}),
+          ...(resolvedPhone ? { customerPhone: resolvedPhone } : {}),
           specialInstructions: specialInstructions?.trim() || undefined,
           idempotencyKey
         })
@@ -1716,8 +2070,12 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
       return { ok: true, orderId: savedOrder.id, order: savedOrder, deduplicated: Boolean(data.deduplicated) };
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unable to place order. Please try again.';
-      return { ok: false, error: msg };
+      const rawMsg = err instanceof Error ? err.message : 'Unable to place order. Please try again.';
+      const friendly =
+        /does not exist|out of stock/i.test(rawMsg)
+          ? 'One or more dishes in your cart are currently Out of Stock.'
+          : rawMsg;
+      return { ok: false, error: friendly };
     } finally {
       pendingSubmitRef.current = false;
     }
@@ -2028,6 +2386,80 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
+  const requestStaffCall = async (payload?: {
+    tableNumber?: string;
+    customerName?: string;
+    customerPhone?: string;
+    orderNumber?: string;
+    note?: string;
+  }) => {
+    const targetTable = (payload?.tableNumber || currentTable).trim();
+    if (!targetTable) {
+      const error = 'Please select your dining table before calling staff.';
+      showToast(error);
+      return { ok: false, error };
+    }
+    try {
+      const res = await apiRequest<{
+        ok: boolean;
+        staffCall: StaffCallRecord;
+        deduplicated?: boolean;
+      }>('/api/staff-calls', {
+        method: 'POST',
+        body: JSON.stringify({
+          tableNumber: targetTable,
+          customerName: payload?.customerName || authUser?.name || guestProfile.name || undefined,
+          customerPhone: payload?.customerPhone || authUser?.phone || guestProfile.phone || undefined,
+          orderNumber: payload?.orderNumber || activeOrderId || undefined,
+          note: payload?.note?.trim() || undefined
+        })
+      });
+      setActiveTableCall(res.staffCall);
+      showToast(
+        res.deduplicated
+          ? `Staff and Manager already notified for Table ${targetTable}.`
+          : `Staff and Manager notified for Table ${targetTable}.`
+      );
+      return { ok: true, staffCall: res.staffCall, deduplicated: res.deduplicated };
+    } catch (err) {
+      const msg = getActionErrorMessage(err, 'Unable to notify floor staff right now.');
+      if (msg) showToast(msg);
+      return { ok: false, error: msg || undefined };
+    }
+  };
+
+  const acknowledgeStaffCall = async (callId: string): Promise<ActionResult> => {
+    try {
+      const res = await apiRequest<{ staffCall: StaffCallRecord }>(
+        `/api/staff-calls/${encodeURIComponent(callId)}/acknowledge`,
+        { method: 'PATCH' }
+      );
+      setStaffCalls((prev) => prev.map((c) => (c.id === callId ? res.staffCall : c)));
+      showToast(`Table ${res.staffCall.tableNumber} call acknowledged.`);
+      return { ok: true };
+    } catch (err) {
+      const msg = getActionErrorMessage(err, 'Unable to acknowledge call.');
+      if (msg) showToast(msg);
+      return { ok: false, error: msg || undefined };
+    }
+  };
+
+  const resolveStaffCall = async (callId: string): Promise<ActionResult> => {
+    try {
+      const res = await apiRequest<{ staffCall: StaffCallRecord }>(
+        `/api/staff-calls/${encodeURIComponent(callId)}/resolve`,
+        { method: 'PATCH' }
+      );
+      setStaffCalls((prev) => prev.map((c) => (c.id === callId ? res.staffCall : c)));
+      showToast(`Table ${res.staffCall.tableNumber} call resolved.`);
+      return { ok: true };
+    } catch (err) {
+      const msg = getActionErrorMessage(err, 'Unable to resolve call.');
+      if (msg) showToast(msg);
+      return { ok: false, error: msg || undefined };
+    }
+  };
+
   const resetDemoData = () => {
     localStorage.removeItem(DRAFT_STORAGE_KEY);
     setCart([]);
@@ -2049,6 +2481,9 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
         authUser,
         authLoading,
         loginStaff,
+        requestPhoneOtp,
+        verifyPhoneOtp,
+        updateMyPhone,
         registerCustomer,
         logoutStaff,
         refreshAuth,
@@ -2057,6 +2492,7 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
         createStaffUser,
         toggleStaffUserStatus,
         updateStaffUserRole,
+        updateStaffUserPhone,
         currentTable,
         setCurrentTable,
         requestedMenuCategory,
@@ -2081,6 +2517,7 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
         addMenuItem,
         updateMenuItem,
         deleteMenuItem,
+        restoreMenuItem,
         toggleItemAvailability,
         toggleItemBestseller,
         updateMenuItemPrice,
@@ -2121,9 +2558,24 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
         loadFoodReviews,
         deleteFoodReview,
         submitFoodRating,
+        staffCalls,
+        activeTableCall,
+        loadStaffCalls,
+        loadTableStaffCall,
+        requestStaffCall,
+        acknowledgeStaffCall,
+        resolveStaffCall,
+        staffStationData,
+        staffStationLoading,
+        loadStaffStationTickets,
+        analyticsData,
+        analyticsLoading,
+        analyticsVersion,
+        loadAnalytics,
         socketStatus,
         resetDemoData,
         toastMessage,
+        toastAction,
         showToast,
         dismissToast,
         notificationPopup,

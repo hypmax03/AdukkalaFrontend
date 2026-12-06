@@ -41,10 +41,6 @@ export const SeoHead: React.FC = () => {
         title: 'Table QR Standees — ADUKKALA | അടുക്കള',
         description: 'QR ordering directory for ADUKKALA dining tables.'
       },
-      website: {
-        title: 'Site Studio — ADUKKALA | അടുക്കള',
-        description: 'Brand and storefront configuration studio for ADUKKALA.'
-      },
       login: {
         title: 'Login — ADUKKALA | അടുക്കള',
         description: 'Authenticated login portal for ADUKKALA Customers, Staff, Managers, and Admins.'

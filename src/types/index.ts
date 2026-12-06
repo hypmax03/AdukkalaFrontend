@@ -40,6 +40,7 @@ export interface AuthUser {
   name: string;
   username?: string;
   email: string;
+  phone?: string;
   role: UserRole;
   isActive?: boolean;
   createdAt?: string;
@@ -172,11 +173,91 @@ export interface Order {
   customerPhone?: string;
   specialInstructions?: string;
   createdAt: number;
+  servedAt?: number;
+  staffStationArchived?: boolean;
   cancellationDeadline?: number;
   serverNow?: number;
   editExpiresAt: number;
   editingLocked: boolean;
   history: OrderHistoryEntry[];
+}
+
+export type StaffCallStatus = 'pending' | 'acknowledged' | 'resolved';
+
+export interface StaffCallRecord {
+  id: string;
+  tableNumber: string;
+  customerName?: string;
+  customerPhone?: string;
+  orderNumber?: string;
+  note?: string;
+  status: StaffCallStatus;
+  createdAt: number;
+  acknowledgedAt?: number | null;
+  acknowledgedBy?: string;
+  resolvedAt?: number | null;
+  resolvedBy?: string;
+}
+
+export interface StaffArchivedTicket {
+  id: string;
+  tableNumber: string;
+  customerName?: string;
+  customerPhone?: string;
+  items: Order['items'];
+  total: number;
+  paymentStatus: PaymentStatus;
+  paymentMethod?: PaymentMethod;
+  servedAt: number;
+  archivedAt: number;
+  expiresAt: number;
+}
+
+export interface StaffStationResponse {
+  liveTickets: Order[];
+  servedHistory: Order[];
+  archivedTickets: StaffArchivedTicket[];
+  serverNow?: number;
+}
+
+export interface AnalyticsBucketPoint {
+  key: string;
+  label: string;
+  orders: number;
+  revenue: number;
+}
+
+export interface AnalyticsResponse {
+  range: string;
+  from: string;
+  to: string;
+  summary: {
+    totalOrders: number;
+    activeOrders: number;
+    completedOrders: number;
+    cancelledOrders: number;
+    collectedRevenue: number;
+    avgOrderValue: number;
+    totalReviews: number;
+  };
+  dailyTrend: AnalyticsBucketPoint[];
+  weeklyTrend: AnalyticsBucketPoint[];
+  monthlyTrend: AnalyticsBucketPoint[];
+  popularDishes: Array<{
+    menuItemId: string;
+    name: string;
+    quantity: number;
+    revenue: number;
+  }>;
+  statusDistribution: Array<{
+    status: string;
+    label: string;
+    count: number;
+  }>;
+  ratingDistribution: Array<{
+    stars: number;
+    count: number;
+  }>;
 }
 
 export interface TableInfo {
@@ -225,7 +306,6 @@ export type WorkspaceType =
   | 'waiter'
   | 'owner'
   | 'qr'
-  | 'website'
   | 'login'
   | 'unauthorized'
   | 'not-found';

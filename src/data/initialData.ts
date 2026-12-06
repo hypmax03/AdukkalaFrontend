@@ -1708,7 +1708,7 @@ export const INITIAL_WEBSITE_CONFIG: WebsiteConfig = {
   phone: 'Configure phone in Admin Settings',
   whatsapp: 'Configure WhatsApp in Admin Settings',
   email: 'Configure email in Admin Settings',
-  address: 'Configure restaurant street address in Admin Settings / Site Studio',
+  address: 'Configure restaurant street address in Admin Settings',
   deliveryAreas: 'Configure delivery neighbourhoods in Admin Settings',
   openingHours: 'Configure daily opening hours in Admin Settings',
   websiteUrl: '',

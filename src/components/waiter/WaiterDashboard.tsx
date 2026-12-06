@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useDemo } from '../../context/DemoContext';
 import type { Order, OrderStatus } from '../../types';
 import { ModalDialog } from '../common/ModalDialog';
@@ -16,12 +16,22 @@ import {
   Check,
   Eye,
   History,
-  XCircle
+  XCircle,
+  Phone,
+  ChevronDown,
+  Archive
 } from 'lucide-react';
+
+const SERVED_HISTORY_MS = 60 * 60 * 1000;
 
 export const WaiterDashboard: React.FC = () => {
   const {
-    orders,
+    staffStationData,
+    loadStaffStationTickets,
+    staffCalls,
+    loadStaffCalls,
+    acknowledgeStaffCall,
+    resolveStaffCall,
     tables,
     updateOrderStatus,
     updatePaymentStatus,
@@ -35,6 +45,19 @@ export const WaiterDashboard: React.FC = () => {
   const [groupByTable, setGroupByTable] = useState<boolean>(false);
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
   const [busyOrderId, setBusyOrderId] = useState<string | null>(null);
+  const [showServedHistory, setShowServedHistory] = useState<boolean>(false);
+  const [showArchiveFolder, setShowArchiveFolder] = useState<boolean>(false);
+  const [nowTick, setNowTick] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    void loadStaffStationTickets();
+    void loadStaffCalls();
+    const timer = window.setInterval(() => {
+      setNowTick(Date.now());
+      void loadStaffStationTickets();
+    }, 30000);
+    return () => window.clearInterval(timer);
+  }, [loadStaffStationTickets, loadStaffCalls]);
 
   const runOrderMutation = async (orderId: string, fn: () => Promise<unknown>) => {
     if (busyOrderId === orderId) return;
@@ -46,7 +69,12 @@ export const WaiterDashboard: React.FC = () => {
     }
   };
 
-  const activeKitchenOrders = orders.filter((o) => o.status !== 'CANCELLED');
+  const activeKitchenOrders = staffStationData.liveTickets.filter((o) =>
+    ['pending', 'accepted', 'preparing', 'ready'].includes(o.status)
+  );
+  const servedHistoryOrders = staffStationData.servedHistory || [];
+  const archivedTickets = staffStationData.archivedTickets || [];
+  const openStaffCalls = staffCalls.filter((c) => c.status !== 'resolved');
 
   const filteredOrders = activeKitchenOrders.filter((order) => {
     if (statusFilter !== 'all' && order.status !== statusFilter) return false;
@@ -139,7 +167,7 @@ export const WaiterDashboard: React.FC = () => {
         {/* Filters Bar */}
         <div className="p-5 sm:p-6 bg-white rounded-2xl border border-[#E2DBD0] flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-4">
           <div className="flex items-center gap-2 overflow-x-auto pb-1 lg:pb-0 scrollbar-none">
-            {(['all', 'pending', 'accepted', 'preparing', 'ready', 'served', 'rejected'] as const).map(
+            {(['all', 'pending', 'accepted', 'preparing', 'ready'] as const).map(
               (st) => (
                 <button
                   key={st}
@@ -151,7 +179,7 @@ export const WaiterDashboard: React.FC = () => {
                       : 'bg-[#F7F4EE] text-[#77736D] hover:text-[#20201E]'
                   }`}
                 >
-                  {st === 'all' ? 'All Tickets' : st.charAt(0).toUpperCase() + st.slice(1)}
+                  {st === 'all' ? 'Live Tickets' : st.charAt(0).toUpperCase() + st.slice(1)}
                 </button>
               )
             )}
@@ -196,6 +224,69 @@ export const WaiterDashboard: React.FC = () => {
             </select>
           </div>
         </div>
+
+        {/* Live Staff Assistance Calls */}
+        {openStaffCalls.length > 0 && (
+          <div className="p-5 rounded-2xl bg-[#171715] text-[#F7F4EE] border border-[#B69A63]/50 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <Bell className="w-5 h-5 text-[#B69A63]" />
+                <span className="font-semibold text-[16px]">
+                  Live Guest Assistance Requests ({openStaffCalls.length})
+                </span>
+              </div>
+              <span className="text-[12px] uppercase tracking-[0.14em] text-[#B69A63]">
+                Instant Staff &amp; Manager Sync
+              </span>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {openStaffCalls.map((call) => (
+                <div
+                  key={call.id}
+                  className="p-3.5 rounded-xl bg-white/[0.06] border border-white/10 flex flex-wrap items-center justify-between gap-3"
+                >
+                  <div>
+                    <div className="font-semibold text-[15px] flex items-center gap-2">
+                      <span>Table {call.tableNumber}</span>
+                      <span
+                        className={`text-[11px] uppercase px-2 py-0.5 rounded-full ${
+                          call.status === 'acknowledged'
+                            ? 'bg-amber-400/20 text-amber-200'
+                            : 'bg-rose-500/30 text-rose-200'
+                        }`}
+                      >
+                        {call.status}
+                      </span>
+                    </div>
+                    <div className="text-[13px] text-[#D6D0C4] mt-0.5">
+                      {call.customerName || 'Guest'}
+                      {call.customerPhone ? ` · ${call.customerPhone}` : ''}
+                      {call.note ? ` — ${call.note}` : ''}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {call.status === 'pending' && (
+                      <button
+                        type="button"
+                        onClick={() => void acknowledgeStaffCall(call.id)}
+                        className="px-3 py-1.5 rounded-lg bg-[#B69A63] text-[#20201E] text-[12px] font-bold"
+                      >
+                        Acknowledge
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => void resolveStaffCall(call.id)}
+                      className="px-3 py-1.5 rounded-lg bg-[#596B45] text-[#F7F4EE] text-[12px] font-semibold"
+                    >
+                      Resolve
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Pending Alert */}
         {pendingOrders.length > 0 && statusFilter !== 'pending' && (
@@ -420,9 +511,19 @@ export const WaiterDashboard: React.FC = () => {
                       </div>
                     )}
 
-                    <div className="flex items-center justify-between text-[14px] text-[#77736D] mb-5">
-                      <span>{order.customerName || `Table ${order.tableNumber} Guest`}</span>
-                      <span className="font-mono">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[14px] text-[#77736D] mb-5">
+                      <div className="flex flex-wrap items-center gap-2 min-w-0">
+                        <span className="font-medium text-[#20201E]">
+                          {order.customerName || `Table ${order.tableNumber} Guest`}
+                        </span>
+                        {order.customerPhone && (
+                          <span className="inline-flex items-center gap-1 font-mono text-[12px] bg-[#F7F4EE] border border-[#E2DBD0] px-2 py-0.5 rounded-full text-[#20201E]">
+                            <Phone className="w-3 h-3 text-[#596B45]" />
+                            {order.customerPhone}
+                          </span>
+                        )}
+                      </div>
+                      <span className="font-mono shrink-0">
                         {new Date(order.createdAt).toLocaleTimeString([], {
                           hour: '2-digit',
                           minute: '2-digit'
@@ -572,6 +673,151 @@ export const WaiterDashboard: React.FC = () => {
             })
           )}
         </div>
+
+        {/* Served History (1-Hour Retention, Collapsed by Default) */}
+        <section className="bg-white rounded-2xl border border-[#E2DBD0] overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setShowServedHistory((prev) => !prev)}
+            aria-expanded={showServedHistory}
+            className="w-full p-5 sm:p-6 flex items-center justify-between gap-4 text-left hover:bg-[#F7F4EE]/60 transition-colors"
+          >
+            <div className="flex items-center gap-3">
+              <History className="w-5 h-5 text-[#596B45]" />
+              <div>
+                <div className="font-semibold text-[16px] text-[#20201E]">
+                  Served History · Last 1 Hour ({servedHistoryOrders.length})
+                </div>
+                <div className="text-[13px] text-[#77736D]">
+                  Recently served tickets remain here for 60 minutes before moving to Archive.
+                </div>
+              </div>
+            </div>
+            <ChevronDown
+              className={`w-5 h-5 text-[#77736D] transition-transform duration-200 ${
+                showServedHistory ? 'rotate-180' : ''
+              }`}
+            />
+          </button>
+
+          {showServedHistory && (
+            <div className="px-5 sm:px-6 pb-6 pt-2 border-t border-[#E2DBD0] space-y-3">
+              {servedHistoryOrders.length === 0 ? (
+                <p className="text-[14px] text-[#77736D] py-4 text-center">
+                  No tickets served in the last hour.
+                </p>
+              ) : (
+                servedHistoryOrders.map((ord) => {
+                  const servedTime = ord.servedAt || ord.createdAt;
+                  const archiveAt = servedTime + SERVED_HISTORY_MS;
+                  const minsLeft = Math.max(0, Math.ceil((archiveAt - nowTick) / 60000));
+                  return (
+                    <div
+                      key={ord.id}
+                      className="p-4 rounded-xl bg-[#F7F4EE] border border-[#E2DBD0] flex flex-wrap items-center justify-between gap-3 text-[14px]"
+                    >
+                      <div className="space-y-1 min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono font-semibold text-[#20201E]">#{ord.id}</span>
+                          <span className="px-2 py-0.5 rounded bg-[#171715] text-[#B69A63] font-mono text-[12px]">
+                            Table {ord.tableNumber}
+                          </span>
+                          <span className="text-[12px] text-[#596B45] font-medium">
+                            {ord.customerName || 'Guest'}
+                            {ord.customerPhone ? ` · ${ord.customerPhone}` : ''}
+                          </span>
+                        </div>
+                        <div className="text-[13px] text-[#77736D] truncate">
+                          {ord.items.map((it) => `${it.quantity}× ${it.name}`).join(' · ')}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-3 shrink-0">
+                        <div className="text-right text-[12px] text-[#77736D]">
+                          <div>
+                            Served {new Date(servedTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                          </div>
+                          <div className="font-mono text-[#493528]">Archives in {minsLeft}m</div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedOrder(ord)}
+                          className="p-2 rounded-lg border border-[#E2DBD0] bg-white hover:border-[#596B45]"
+                          aria-label={`Inspect served ticket ${ord.id}`}
+                        >
+                          <Eye className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          )}
+        </section>
+
+        {/* Minimized Archive Folder (1-Day Auto Expiry) */}
+        <section className="bg-white rounded-2xl border border-[#E2DBD0] overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setShowArchiveFolder((prev) => !prev)}
+            aria-expanded={showArchiveFolder}
+            className="w-full p-4 sm:p-5 flex items-center justify-between gap-4 text-left hover:bg-[#F7F4EE]/60 transition-colors"
+          >
+            <div className="flex items-center gap-3">
+              <Archive className="w-5 h-5 text-[#493528]" />
+              <div>
+                <div className="font-semibold text-[15px] text-[#20201E]">
+                  Archive Folder ({archivedTickets.length})
+                </div>
+                <div className="text-[12px] text-[#77736D]">
+                  Tickets older than 1 hour after serving. Auto-clears from this station folder after 24 hours (permanent Admin history retained).
+                </div>
+              </div>
+            </div>
+            <ChevronDown
+              className={`w-5 h-5 text-[#77736D] transition-transform duration-200 ${
+                showArchiveFolder ? 'rotate-180' : ''
+              }`}
+            />
+          </button>
+
+          {showArchiveFolder && (
+            <div className="px-5 sm:px-6 pb-5 pt-2 border-t border-[#E2DBD0] space-y-2.5">
+              {archivedTickets.length === 0 ? (
+                <p className="text-[13px] text-[#77736D] py-3 text-center">
+                  No archived staff-station tickets within the 24-hour retention window.
+                </p>
+              ) : (
+                archivedTickets.map((arch) => {
+                  const hoursLeft = Math.max(0, Math.ceil((arch.expiresAt - nowTick) / 3600000));
+                  return (
+                    <div
+                      key={arch.id}
+                      className="p-3.5 rounded-xl bg-[#F7F4EE]/80 border border-[#E2DBD0] flex flex-wrap items-center justify-between gap-3 text-[13px]"
+                    >
+                      <div className="space-y-0.5 min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono font-semibold text-[#20201E]">#{arch.id}</span>
+                          <span className="text-[#493528] font-medium">Table {arch.tableNumber}</span>
+                          {arch.customerPhone && (
+                            <span className="font-mono text-[#596B45]">{arch.customerPhone}</span>
+                          )}
+                        </div>
+                        <div className="text-[#77736D] truncate">
+                          {arch.items.map((it) => `${it.quantity}× ${it.name}`).join(' · ')}
+                        </div>
+                      </div>
+                      <div className="text-right font-mono text-[12px] text-[#77736D] shrink-0">
+                        <div>₹{arch.total.toFixed(2)}</div>
+                        <div>Expires in {hoursLeft}h</div>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          )}
+        </section>
       </div>
 
       {/* Ticket Audit Modal */}
@@ -612,6 +858,11 @@ export const WaiterDashboard: React.FC = () => {
                   <div className="text-[#77736D]">Guest</div>
                   <div className="font-semibold text-[#20201E] mt-0.5">
                     {selectedOrder.customerName || 'Walk-In Guest'}
+                    {selectedOrder.customerPhone && (
+                      <div className="text-[13px] font-mono text-[#596B45] mt-0.5">
+                        {selectedOrder.customerPhone}
+                      </div>
+                    )}
                   </div>
                 </div>
                 <div>

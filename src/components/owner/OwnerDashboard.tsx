@@ -4,6 +4,7 @@ import type { Order, MenuItem, OwnerTabType, UserRole } from '../../types';
 import { ModalDialog } from '../common/ModalDialog';
 import { BrandLogo } from '../common/BrandLogo';
 import { PaymentManager } from '../payments/PaymentManager';
+import { AnalyticsPanel } from './AnalyticsPanel';
 import {
   formatPaymentMethodLabel,
   formatPaymentStatusLabel,
@@ -16,7 +17,6 @@ import {
   UtensilsCrossed,
   QrCode,
   CreditCard,
-  Globe,
   Settings,
   Search,
   Check,
@@ -33,7 +33,10 @@ import {
   FolderPlus,
   ShieldCheck,
   BellRing,
-  AlertCircle
+  AlertCircle,
+  Phone,
+  ChevronDown,
+  History
 } from 'lucide-react';
 
 const DEFAULT_NEW_DISH: Omit<MenuItem, 'id'> = {
@@ -86,6 +89,9 @@ export const OwnerDashboard: React.FC = () => {
     setActiveWorkspace,
     websiteConfig,
     updateWebsiteConfig,
+    staffCalls,
+    acknowledgeStaffCall,
+    resolveStaffCall,
     showToast
   } = useDemo();
 
@@ -95,10 +101,17 @@ export const OwnerDashboard: React.FC = () => {
   const [newUserForm, setNewUserForm] = useState<{
     name: string;
     email: string;
+    phone: string;
     password: string;
     role: UserRole;
-  }>({ name: '', email: '', password: '', role: 'staff' });
+  }>({ name: '', email: '', phone: '', password: '', role: 'staff' });
   const [createUserError, setCreateUserError] = useState<string | null>(null);
+  const [orderSectionTab, setOrderSectionTab] = useState<'active' | 'history'>('active');
+  const [historyStatusFilter, setHistoryStatusFilter] = useState<
+    'all' | 'accepted' | 'ready' | 'served' | 'cancelled'
+  >('all');
+  const [orderSearchQuery, setOrderSearchQuery] = useState<string>('');
+  const [expandedGuestKey, setExpandedGuestKey] = useState<string | null>(null);
 
   useEffect(() => {
     if (activeTab === 'users' && authUser?.role === 'admin') {
@@ -269,81 +282,71 @@ export const OwnerDashboard: React.FC = () => {
   const customerDirectory = useMemo(() => {
     const map = new Map<
       string,
-      { name: string; phone: string; orderCount: number; totalSpend: number; lastTable: string; lastOrderAt: number }
+      {
+        key: string;
+        name: string;
+        phone: string;
+        orderCount: number;
+        totalSpend: number;
+        lastTable: string;
+        lastOrderAt: number;
+        orders: Order[];
+      }
     >();
     orders.forEach((o) => {
-      const key = o.customerName || `Table ${o.tableNumber} Guest`;
+      const displayName = o.customerName || `Table ${o.tableNumber} Guest`;
+      const phone = o.customerPhone || '';
+      const key = phone ? `phone:${phone}` : `guest:${displayName}`;
+      const isCancelled = o.status === 'CANCELLED' || o.status === 'rejected';
       const prev = map.get(key);
       if (!prev) {
         map.set(key, {
-          name: key,
-          phone: o.customerPhone || '—',
+          key,
+          name: displayName,
+          phone: phone || '—',
           orderCount: 1,
-          totalSpend: o.total,
+          totalSpend: isCancelled ? 0 : o.total,
           lastTable: o.tableNumber,
-          lastOrderAt: o.createdAt
+          lastOrderAt: o.createdAt,
+          orders: [o]
         });
       } else {
         prev.orderCount += 1;
-        prev.totalSpend += o.total;
+        if (!isCancelled) {
+          prev.totalSpend += o.total;
+        }
+        if (prev.name.startsWith('Table ') && o.customerName) {
+          prev.name = o.customerName;
+        }
+        prev.orders.push(o);
         if (o.createdAt > prev.lastOrderAt) {
           prev.lastOrderAt = o.createdAt;
           prev.lastTable = o.tableNumber;
         }
       }
     });
-    return Array.from(map.values()).sort((a, b) => b.totalSpend - a.totalSpend);
+    return Array.from(map.values())
+      .map((g) => ({ ...g, orders: g.orders.sort((a, b) => b.createdAt - a.createdAt) }))
+      .sort((a, b) => b.lastOrderAt - a.lastOrderAt);
   }, [orders]);
 
-  const analyticsData = useMemo(() => {
-    const methodCounts: Record<string, number> = {
-      RAZORPAY: 0,
-      PAY_AT_COUNTER: 0,
-      upi: 0,
-      card: 0,
-      counter: 0,
-      cash: 0
-    };
-    const dishVolume = new Map<string, { name: string; qty: number; revenue: number }>();
+  const activeOperationsOrders = useMemo(
+    () => orders.filter((o) => o.status === 'pending' || o.status === 'preparing'),
+    [orders]
+  );
 
-    orders.forEach((o) => {
-      if (o.paymentMethod in methodCounts) {
-        methodCounts[o.paymentMethod] += 1;
-      } else {
-        methodCounts.PAY_AT_COUNTER += 1;
-      }
-      o.items.forEach((item) => {
-        const existing = dishVolume.get(item.menuItemId);
-        if (!existing) {
-          dishVolume.set(item.menuItemId, {
-            name: item.name,
-            qty: item.quantity,
-            revenue: item.price * item.quantity
-          });
-        } else {
-          existing.qty += item.quantity;
-          existing.revenue += item.price * item.quantity;
-        }
-      });
-    });
+  const historyOrders = useMemo(
+    () =>
+      orders.filter((o) =>
+        ['accepted', 'ready', 'served', 'rejected', 'CANCELLED'].includes(o.status)
+      ),
+    [orders]
+  );
 
-    const totalMethods = Math.max(1, orders.length);
-    const topDishes = Array.from(dishVolume.values())
-      .sort((a, b) => b.qty - a.qty)
-      .slice(0, 5);
-
-    const statusCounts = {
-      pending: orders.filter((o) => o.status === 'pending').length,
-      accepted: orders.filter((o) => o.status === 'accepted').length,
-      preparing: orders.filter((o) => o.status === 'preparing').length,
-      ready: orders.filter((o) => o.status === 'ready').length,
-      served: orders.filter((o) => o.status === 'served').length,
-      rejected: orders.filter((o) => o.status === 'rejected').length,
-      cancelled: orders.filter((o) => o.status === 'CANCELLED').length
-    };
-
-    return { methodCounts, totalMethods, topDishes, statusCounts };
-  }, [orders]);
+  const openStaffCalls = useMemo(
+    () => staffCalls.filter((c) => c.status !== 'resolved'),
+    [staffCalls]
+  );
 
   const allNavItems: {
     id: OwnerTabType;
@@ -357,7 +360,7 @@ export const OwnerDashboard: React.FC = () => {
       id: 'orders',
       label: 'Orders',
       icon: <ShoppingBag className="w-5 h-5" />,
-      badge: orders.length,
+      badge: activeOperationsOrders.length,
       roles: ['admin', 'manager', 'staff']
     },
     { id: 'menu', label: 'Menu & Stock', icon: <UtensilsCrossed className="w-5 h-5" />, roles: ['admin', 'manager'] },
@@ -379,9 +382,9 @@ export const OwnerDashboard: React.FC = () => {
   const navItems = allNavItems.filter((item) => item.roles.includes(userRole));
 
   return (
-    <div className="min-h-screen bg-[#F7F4EE] text-[#20201E] flex flex-col lg:flex-row">
-      {/* Sidebar Navigation */}
-      <aside className="w-full lg:w-72 bg-[#171715] text-[#F7F4EE] p-6 sm:p-7 border-b lg:border-b-0 lg:border-r border-white/10 flex flex-col justify-between shrink-0">
+    <div className="min-h-screen lg:h-[calc(100vh-72px)] lg:overflow-hidden bg-[#F7F4EE] text-[#20201E] flex flex-col lg:flex-row">
+      {/* Sidebar Navigation — Fixed on desktop so only content area scrolls */}
+      <aside className="w-full lg:w-72 lg:h-full lg:overflow-y-auto bg-[#171715] text-[#F7F4EE] p-5 sm:p-7 border-b lg:border-b-0 lg:border-r border-white/10 flex flex-col justify-between shrink-0">
         <div>
           <div className="pb-6 border-b border-white/10 mb-6 space-y-2">
             <BrandLogo size="sm" tone="light" />
@@ -421,7 +424,7 @@ export const OwnerDashboard: React.FC = () => {
             })}
 
             <div className="hidden lg:block pt-4 mt-4 border-t border-white/10 space-y-2">
-              {userRole === 'staff' && (
+              {['admin', 'manager', 'staff'].includes(userRole) && (
                 <button
                   type="button"
                   onClick={() => setActiveWorkspace('waiter')}
@@ -429,7 +432,7 @@ export const OwnerDashboard: React.FC = () => {
                 >
                   <span className="flex items-center gap-3">
                     <BellRing className="w-5 h-5" />
-                    <span>Staff Terminal</span>
+                    <span>Staff Station</span>
                   </span>
                   <ArrowUpRight className="w-4 h-4 text-[#B69A63]" />
                 </button>
@@ -448,20 +451,6 @@ export const OwnerDashboard: React.FC = () => {
                   <ArrowUpRight className="w-4 h-4 text-[#B69A63]" />
                 </button>
               )}
-
-              {userRole === 'admin' && (
-                <button
-                  type="button"
-                  onClick={() => setActiveWorkspace('website')}
-                  className="w-full flex items-center justify-between px-4 py-3 rounded-xl text-[#D6D0C4] hover:text-[#F7F4EE] hover:bg-white/[0.07] transition-colors"
-                >
-                  <span className="flex items-center gap-3">
-                    <Globe className="w-5 h-5" />
-                    <span>Site Studio</span>
-                  </span>
-                  <ArrowUpRight className="w-4 h-4 text-[#B69A63]" />
-                </button>
-              )}
             </div>
           </nav>
         </div>
@@ -474,8 +463,8 @@ export const OwnerDashboard: React.FC = () => {
         </div>
       </aside>
 
-      {/* Main Content Area */}
-      <div className="flex-1 px-5 py-8 md:px-8 lg:px-12 lg:py-12 min-w-0">
+      {/* Main Content Area (scrolls independently on desktop) */}
+      <div className="flex-1 lg:h-full lg:overflow-y-auto px-5 py-8 md:px-8 lg:px-12 lg:py-12 min-w-0">
         <div className="max-w-7xl mx-auto space-y-10">
           {/* TAB 1: OVERVIEW */}
           {activeTab === 'overview' && (
@@ -626,173 +615,346 @@ export const OwnerDashboard: React.FC = () => {
             </div>
           )}
 
-          {/* TAB 2: ORDERS (Table-Separated & Real-Time Kitchen Controls) */}
-          {activeTab === 'orders' && (
-            <div className="space-y-8">
-              <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-                <div className="space-y-1.5">
-                  <div className="type-eyebrow text-[#596B45]">Live Kitchen &amp; Table Tickets</div>
-                  <h1 className="type-section text-[#20201E]">All Dining Orders</h1>
-                  <p className="type-body text-[#77736D]">
-                    Orders separated by table with instant accept/reject and status progression.
-                  </p>
-                </div>
-              </div>
+          {/* TAB 2: ORDERS (Active Queue [Pending/Preparing] + Order History + Staff Calls) */}
+          {activeTab === 'orders' && (() => {
+            const q = orderSearchQuery.trim().toLowerCase();
+            const matchesOrderSearch = (o: Order) => {
+              if (!q) return true;
+              const hay = [
+                o.id,
+                `table ${o.tableNumber}`,
+                o.customerName || '',
+                o.customerPhone || '',
+                o.status,
+                ...o.items.map((i) => i.name)
+              ]
+                .join(' ')
+                .toLowerCase();
+              return hay.includes(q);
+            };
 
-              <div className="space-y-6">
-                {Array.from(
-                  orders.reduce((map, ord) => {
-                    const arr = map.get(ord.tableNumber) || [];
-                    arr.push(ord);
-                    map.set(ord.tableNumber, arr);
-                    return map;
-                  }, new Map<string, Order[]>())
-                )
-                  .sort(([a], [b]) => a.localeCompare(b))
-                  .map(([tblNum, tblOrders]) => (
-                    <section
-                      key={tblNum}
-                      className="bg-white rounded-2xl border border-[#E2DBD0] p-6 sm:p-8 space-y-5"
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-4 pb-4 border-b border-[#E2DBD0]">
-                        <div className="flex items-center gap-3">
-                          <span className="px-4 py-1.5 rounded-xl bg-[#171715] text-[#B69A63] font-mono font-semibold text-[16px]">
-                            Table {tblNum}
-                          </span>
-                          <span className="text-[15px] text-[#77736D]">
-                            {tblOrders.length} {tblOrders.length === 1 ? 'order' : 'orders'}
-                          </span>
-                        </div>
-                        <div className="font-mono text-[19px] font-semibold text-[#493528]">
-                          Table Total: ₹
-                          {tblOrders
-                            .filter((o) => o.status !== 'rejected' && o.status !== 'CANCELLED')
-                            .reduce((s, o) => s + o.total, 0)
-                            .toFixed(2)}
-                        </div>
+            const visibleActiveOrders = activeOperationsOrders.filter(matchesOrderSearch);
+            const visibleHistoryOrders = historyOrders.filter((o) => {
+              if (historyStatusFilter === 'accepted' && o.status !== 'accepted') return false;
+              if (historyStatusFilter === 'ready' && o.status !== 'ready') return false;
+              if (historyStatusFilter === 'served' && o.status !== 'served') return false;
+              if (
+                historyStatusFilter === 'cancelled' &&
+                o.status !== 'CANCELLED' &&
+                o.status !== 'rejected'
+              ) {
+                return false;
+              }
+              return matchesOrderSearch(o);
+            });
+
+            const displayedOrders =
+              orderSectionTab === 'active' ? visibleActiveOrders : visibleHistoryOrders;
+
+            const renderOrderCard = (o: Order) => {
+              const isCancelledRecord = o.status === 'CANCELLED' || o.status === 'rejected';
+              return (
+                <div
+                  key={o.id}
+                  className={`p-5 rounded-2xl border flex flex-col lg:flex-row lg:items-center justify-between gap-5 ${
+                    isCancelledRecord
+                      ? 'bg-rose-50/40 border-rose-200/80'
+                      : 'bg-[#F7F4EE] border-[#E2DBD0]'
+                  }`}
+                >
+                  <div className="space-y-2 flex-1 min-w-0">
+                    <div className="flex items-center gap-2.5 flex-wrap">
+                      <span className="font-mono font-semibold text-[17px] text-[#20201E]">
+                        #{o.id}
+                      </span>
+                      <span className="px-2.5 py-0.5 rounded-lg bg-[#171715] text-[#B69A63] font-mono text-[12px] font-semibold">
+                        Table {o.tableNumber}
+                      </span>
+                      <span
+                        className={`uppercase text-[13px] font-semibold px-3 py-1 rounded-full ${
+                          isCancelledRecord
+                            ? 'bg-rose-100 text-rose-800'
+                            : o.status === 'pending'
+                              ? 'bg-blue-100 text-blue-900'
+                              : o.status === 'preparing'
+                                ? 'bg-amber-100 text-amber-900'
+                                : 'bg-[#596B45]/15 text-[#596B45]'
+                        }`}
+                      >
+                        {o.status}
+                      </span>
+                      {o.refundStatus && o.refundStatus !== 'NONE' && (
+                        <span className="uppercase text-[12px] font-semibold px-2.5 py-1 rounded-full bg-purple-100 text-purple-800">
+                          {o.refundStatus === 'PENDING_REFUND' ? 'Refund Pending' : o.refundStatus}
+                        </span>
+                      )}
+                      <span className="text-[14px] text-[#77736D] font-mono">
+                        {new Date(o.createdAt).toLocaleString([], {
+                          dateStyle: 'short',
+                          timeStyle: 'short'
+                        })}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-3 text-[13px] text-[#493528]">
+                      <span className="font-semibold">
+                        {o.customerName || `Table ${o.tableNumber} Guest`}
+                      </span>
+                      {o.customerPhone && (
+                        <span className="inline-flex items-center gap-1 font-mono bg-white border border-[#E2DBD0] px-2.5 py-0.5 rounded-full text-[#20201E]">
+                          <Phone className="w-3 h-3 text-[#596B45]" />
+                          {o.customerPhone}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="text-[15px] text-[#20201E]">
+                      {o.items.map((i) => `${i.quantity}× ${i.name}`).join(' · ')}
+                    </div>
+                    {o.cancellationReason && (
+                      <div className="text-[13px] text-rose-800 bg-rose-50 px-3 py-1.5 rounded-lg border border-rose-200 w-fit">
+                        <strong>Cancelled Note:</strong> {o.cancellationReason}
                       </div>
+                    )}
+                    {o.specialInstructions && (
+                      <div className="text-[14px] text-[#493528] bg-[#EDE7DC] px-3.5 py-2 rounded-xl border border-[#B69A63]/30 w-fit">
+                        <strong>Instructions:</strong> {o.specialInstructions}
+                      </div>
+                    )}
+                  </div>
 
-                      <div className="space-y-4">
-                        {tblOrders.map((o) => {
-                          const isCancelledRecord =
-                            o.status === 'CANCELLED' || o.status === 'rejected';
-                          return (
-                          <div
-                            key={o.id}
-                            className={`p-5 rounded-2xl border flex flex-col lg:flex-row lg:items-center justify-between gap-5 ${
-                              isCancelledRecord
-                                ? 'bg-rose-50/40 border-rose-200/80'
-                                : 'bg-[#F7F4EE] border-[#E2DBD0]'
-                            }`}
-                          >
-                            <div className="space-y-2.5 flex-1">
-                              <div className="flex items-center gap-2.5 flex-wrap">
-                                <span className="font-mono font-semibold text-[17px] text-[#20201E]">
-                                  #{o.id}
-                                </span>
-                                <span
-                                  className={`uppercase text-[13px] font-semibold px-3 py-1 rounded-full ${
-                                    isCancelledRecord
-                                      ? 'bg-rose-100 text-rose-800'
-                                      : o.status === 'pending'
-                                      ? 'bg-blue-100 text-blue-900'
-                                      : 'bg-[#596B45]/15 text-[#596B45]'
-                                  }`}
-                                >
-                                  {o.status}
-                                </span>
-                                {o.refundStatus && o.refundStatus !== 'NONE' && (
-                                  <span className="uppercase text-[12px] font-semibold px-2.5 py-1 rounded-full bg-purple-100 text-purple-800">
-                                    {o.refundStatus === 'PENDING_REFUND' ? 'Refund Pending' : o.refundStatus}
-                                  </span>
-                                )}
-                                <span className="text-[14px] text-[#77736D] font-mono">
-                                  {new Date(o.createdAt).toLocaleTimeString()}
-                                </span>
-                              </div>
-                              <div className="text-[15px] text-[#20201E]">
-                                {o.items.map((i) => `${i.quantity}× ${i.name}`).join(' · ')}
-                              </div>
-                              {o.cancellationReason && (
-                                <div className="text-[13px] text-rose-800 bg-rose-50 px-3 py-1.5 rounded-lg border border-rose-200 w-fit">
-                                  <strong>Cancelled Note:</strong> {o.cancellationReason}
-                                </div>
-                              )}
-                              {o.specialInstructions && (
-                                <div className="text-[14px] text-[#493528] bg-[#EDE7DC] px-3.5 py-2 rounded-xl border border-[#B69A63]/30 w-fit">
-                                  <strong>Instructions:</strong> {o.specialInstructions}
-                                </div>
-                              )}
-                            </div>
+                  <div className="flex flex-wrap items-center gap-3 shrink-0">
+                    <div className="text-left sm:text-right mr-2">
+                      <div className="font-mono type-price text-[#20201E]">
+                        ₹{o.total.toFixed(2)}
+                      </div>
+                      <div className="text-[12px] uppercase text-[#77736D]">
+                        {formatPaymentStatusLabel(o.paymentStatus, o.refundStatus)}
+                      </div>
+                    </div>
 
-                            <div className="flex flex-wrap items-center gap-3 shrink-0">
-                              <div className="text-left sm:text-right mr-2">
-                                <div className="font-mono type-price text-[#20201E]">
-                                  ₹{o.total.toFixed(2)}
-                                </div>
-                                <div className="text-[12px] uppercase text-[#77736D]">
-                                  {formatPaymentStatusLabel(o.paymentStatus, o.refundStatus)}
-                                </div>
-                              </div>
+                    {o.status === 'pending' && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => updateOrderStatus(o.id, 'accepted')}
+                          className="px-4 py-2.5 rounded-xl bg-[#596B45] hover:bg-[#4A5939] text-[#F7F4EE] text-[14px] font-semibold"
+                        >
+                          Accept
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => updateOrderStatus(o.id, 'rejected')}
+                          className="px-4 py-2.5 rounded-xl bg-rose-100 hover:bg-rose-200 text-rose-800 text-[14px] font-semibold"
+                        >
+                          Reject
+                        </button>
+                      </>
+                    )}
 
-                              {o.status === 'pending' && (
-                                <>
-                                  <button
-                                    type="button"
-                                    onClick={() => updateOrderStatus(o.id, 'accepted')}
-                                    className="px-4 py-2.5 rounded-xl bg-[#596B45] hover:bg-[#4A5939] text-[#F7F4EE] text-[14px] font-semibold"
-                                  >
-                                    Accept
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => updateOrderStatus(o.id, 'rejected')}
-                                    className="px-4 py-2.5 rounded-xl bg-rose-100 hover:bg-rose-200 text-rose-800 text-[14px] font-semibold"
-                                  >
-                                    Reject
-                                  </button>
-                                </>
-                              )}
+                    {!isCancelledRecord ? (
+                      <select
+                        aria-label={`Update status for order ${o.id}`}
+                        value={o.status}
+                        onChange={(e) =>
+                          updateOrderStatus(o.id, e.target.value as Order['status'])
+                        }
+                        className="px-3.5 py-2.5 rounded-xl bg-white border border-[#E2DBD0] text-[14px] font-medium text-[#20201E]"
+                      >
+                        <option value="pending">Pending</option>
+                        <option value="accepted">Accepted</option>
+                        <option value="preparing">Preparing</option>
+                        <option value="ready">Ready</option>
+                        <option value="served">Served</option>
+                        <option value="rejected">Rejected</option>
+                      </select>
+                    ) : (
+                      <span className="px-3.5 py-2 rounded-xl bg-rose-100 text-rose-800 text-[13px] font-semibold">
+                        Audit Only (Closed)
+                      </span>
+                    )}
 
-                              {!isCancelledRecord ? (
-                                <select
-                                  aria-label={`Update status for order ${o.id}`}
-                                  value={o.status}
-                                  onChange={(e) =>
-                                    updateOrderStatus(o.id, e.target.value as Order['status'])
-                                  }
-                                  className="px-3.5 py-2.5 rounded-xl bg-white border border-[#E2DBD0] text-[14px] font-medium text-[#20201E]"
-                                >
-                                  <option value="pending">Pending</option>
-                                  <option value="accepted">Accepted</option>
-                                  <option value="preparing">Preparing</option>
-                                  <option value="ready">Ready</option>
-                                  <option value="served">Served</option>
-                                  <option value="rejected">Rejected</option>
-                                </select>
-                              ) : (
-                                <span className="px-3.5 py-2 rounded-xl bg-rose-100 text-rose-800 text-[13px] font-semibold">
-                                  Audit Only (Closed)
-                                </span>
-                              )}
+                    <button
+                      type="button"
+                      onClick={() => setSelectedOrder(o)}
+                      className="btn-editorial-dark py-2.5 px-4 text-[14px]"
+                    >
+                      Audit
+                    </button>
+                  </div>
+                </div>
+              );
+            };
 
-                              <button
-                                type="button"
-                                onClick={() => setSelectedOrder(o)}
-                                className="btn-editorial-dark py-2.5 px-4 text-[14px]"
+            return (
+              <div className="space-y-8">
+                <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
+                  <div className="space-y-1.5">
+                    <div className="type-eyebrow text-[#596B45]">
+                      Live Kitchen &amp; Table Operations
+                    </div>
+                    <h1 className="type-section text-[#20201E]">
+                      {orderSectionTab === 'active' ? 'Active Orders' : 'Order History'}
+                    </h1>
+                    <p className="type-body text-[#77736D]">
+                      Active queue shows Pending &amp; Preparing orders. Accepted, Cancelled, and Served tickets move to Order History automatically.
+                    </p>
+                  </div>
+
+                  <div className="inline-flex p-1.5 rounded-2xl bg-[#EDE7DC] border border-[#E2DBD0] self-start lg:self-auto gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setOrderSectionTab('active')}
+                      className={`px-4 py-2.5 rounded-xl text-[14px] font-semibold flex items-center gap-2 transition-colors ${
+                        orderSectionTab === 'active'
+                          ? 'bg-[#171715] text-[#F7F4EE]'
+                          : 'text-[#77736D] hover:text-[#20201E]'
+                      }`}
+                    >
+                      <ShoppingBag className="w-4 h-4" />
+                      <span>Active ({activeOperationsOrders.length})</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setOrderSectionTab('history')}
+                      className={`px-4 py-2.5 rounded-xl text-[14px] font-semibold flex items-center gap-2 transition-colors ${
+                        orderSectionTab === 'history'
+                          ? 'bg-[#171715] text-[#F7F4EE]'
+                          : 'text-[#77736D] hover:text-[#20201E]'
+                      }`}
+                    >
+                      <History className="w-4 h-4" />
+                      <span>Order History ({historyOrders.length})</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Live Staff & Manager Assistance Alerts */}
+                {openStaffCalls.length > 0 && (
+                  <div className="p-5 rounded-2xl bg-[#171715] text-[#F7F4EE] border border-[#B69A63]/40 space-y-3">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-2.5">
+                        <BellRing className="w-5 h-5 text-[#B69A63]" />
+                        <span className="font-semibold text-[16px]">
+                          Live Table Service Requests ({openStaffCalls.length})
+                        </span>
+                      </div>
+                      <span className="text-[12px] uppercase tracking-[0.14em] text-[#B69A63]">
+                        Shared with Staff &amp; Manager
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      {openStaffCalls.map((call) => (
+                        <div
+                          key={call.id}
+                          className="p-3.5 rounded-xl bg-white/[0.06] border border-white/10 flex flex-wrap items-center justify-between gap-3"
+                        >
+                          <div>
+                            <div className="font-semibold text-[15px] flex items-center gap-2">
+                              <span>Table {call.tableNumber}</span>
+                              <span
+                                className={`text-[11px] uppercase px-2 py-0.5 rounded-full ${
+                                  call.status === 'acknowledged'
+                                    ? 'bg-amber-400/20 text-amber-200'
+                                    : 'bg-rose-500/30 text-rose-200'
+                                }`}
                               >
-                                Audit
-                              </button>
+                                {call.status}
+                              </span>
+                            </div>
+                            <div className="text-[13px] text-[#D6D0C4] mt-0.5">
+                              {call.customerName || 'Guest'}
+                              {call.customerPhone ? ` · ${call.customerPhone}` : ''}
+                              {call.note ? ` — ${call.note}` : ''}
                             </div>
                           </div>
-                          );
-                        })}
-                      </div>
-                    </section>
-                  ))}
+                          <div className="flex items-center gap-2">
+                            {call.status === 'pending' && (
+                              <button
+                                type="button"
+                                onClick={() => void acknowledgeStaffCall(call.id)}
+                                className="px-3 py-1.5 rounded-lg bg-[#B69A63] text-[#20201E] text-[12px] font-bold"
+                              >
+                                Acknowledge
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => void resolveStaffCall(call.id)}
+                              className="px-3 py-1.5 rounded-lg bg-[#596B45] text-[#F7F4EE] text-[12px] font-semibold"
+                            >
+                              Resolve
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Search & History Filters */}
+                <div className="flex flex-col md:flex-row gap-3 items-stretch md:items-center justify-between">
+                  <div className="relative flex-1 max-w-md">
+                    <Search className="w-4 h-4 text-[#77736D] absolute left-4 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={orderSearchQuery}
+                      onChange={(e) => setOrderSearchQuery(e.target.value)}
+                      placeholder="Search by order #, table, guest, contact, or dish..."
+                      className="w-full pl-11 pr-4 py-3 bg-white border border-[#E2DBD0] rounded-xl text-[14px] focus:border-[#596B45] focus:outline-none"
+                    />
+                  </div>
+
+                  {orderSectionTab === 'history' && (
+                    <div className="flex flex-wrap gap-2">
+                      {[
+                        { id: 'all', label: 'All History' },
+                        { id: 'accepted', label: 'Accepted' },
+                        { id: 'ready', label: 'Ready' },
+                        { id: 'served', label: 'Completed / Served' },
+                        { id: 'cancelled', label: 'Cancelled' }
+                      ].map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() =>
+                            setHistoryStatusFilter(opt.id as typeof historyStatusFilter)
+                          }
+                          className={`px-3.5 py-2 rounded-xl text-[13px] font-semibold border transition-colors ${
+                            historyStatusFilter === opt.id
+                              ? 'bg-[#596B45] text-[#F7F4EE] border-[#596B45]'
+                              : 'bg-white text-[#20201E] border-[#E2DBD0] hover:border-[#596B45]'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {displayedOrders.length === 0 ? (
+                  <div className="editorial-card bg-white py-12 text-center space-y-2">
+                    <ShoppingBag className="w-10 h-10 text-[#B69A63] mx-auto opacity-80" />
+                    <div className="text-[17px] font-semibold text-[#20201E]">
+                      {orderSectionTab === 'active'
+                        ? 'No active Pending or Preparing orders'
+                        : 'No matching historical orders'}
+                    </div>
+                    <p className="text-[14px] text-[#77736D]">
+                      {orderSectionTab === 'active'
+                        ? 'Accepted, Served, and Cancelled tickets automatically appear in Order History.'
+                        : 'Try clearing your filter or search terms.'}
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-4">
+                    {displayedOrders.map(renderOrderCard)}
+                  </div>
+                )}
               </div>
-            </div>
-          )}
+            );
+          })()}
 
           {/* TAB 3: MENU & AVAILABILITY */}
           {activeTab === 'menu' && (
@@ -1252,158 +1414,163 @@ export const OwnerDashboard: React.FC = () => {
             </div>
           )}
 
-          {/* TAB 4: GUEST DIRECTORY */}
+          {/* TAB 4: GUEST DIRECTORY (Expandable Guest Cards) */}
           {activeTab === 'customers' && (
             <div className="space-y-8">
               <div className="space-y-1.5">
                 <h1 className="type-section text-[#20201E]">Guest Directory</h1>
                 <p className="type-body text-[#77736D]">
-                  Guests compiled from live table orders and dining history.
+                  Tap any guest card to expand visit details, contact info, and full order history.
                 </p>
               </div>
 
-              <div className="bg-white rounded-2xl border border-[#E2DBD0] overflow-hidden p-4 sm:p-0">
-                <div
-                  tabIndex={0}
-                  role="region"
-                  aria-label="Guest directory"
-                  className="responsive-table-wrapper stack-on-narrow"
-                >
-                  <table className="w-full text-left text-[15px]">
-                    <thead className="bg-[#EDE7DC]/70 text-[#77736D] uppercase tracking-wider text-[13px]">
-                      <tr>
-                        <th className="px-6 py-4 border-b border-[#E2DBD0]">Guest Name</th>
-                        <th className="px-6 py-4 border-b border-[#E2DBD0]">Contact</th>
-                        <th className="px-6 py-4 border-b border-[#E2DBD0]">Last Table</th>
-                        <th className="px-6 py-4 border-b border-[#E2DBD0]">Orders</th>
-                        <th className="px-6 py-4 border-b border-[#E2DBD0]">Total Spend</th>
-                        <th className="px-6 py-4 border-b border-[#E2DBD0]">Last Visit</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[#E2DBD0]/60">
-                      {customerDirectory.map((guest) => (
-                        <tr key={guest.name} className="hover:bg-[#F7F4EE]/60">
-                          <th data-label="Guest" className="px-6 py-4 font-semibold text-[#20201E]">
-                            {guest.name}
-                          </th>
-                          <td data-label="Contact" className="px-6 py-4 font-mono text-[#77736D]">
-                            {guest.phone}
-                          </td>
-                          <td data-label="Last Table" className="px-6 py-4">
-                            Table {guest.lastTable}
-                          </td>
-                          <td data-label="Orders" className="px-6 py-4 font-mono">
-                            {guest.orderCount}
-                          </td>
-                          <td data-label="Total Spend" className="px-6 py-4 font-mono font-semibold text-[#596B45]">
-                            ₹{guest.totalSpend.toFixed(2)}
-                          </td>
-                          <td data-label="Last Visit" className="px-6 py-4 text-[#77736D] font-mono text-[14px]">
-                            {new Date(guest.lastOrderAt).toLocaleTimeString([], {
-                              hour: '2-digit',
-                              minute: '2-digit'
-                            })}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+              {customerDirectory.length === 0 ? (
+                <div className="editorial-card bg-white py-12 text-center text-[#77736D]">
+                  No dining guests recorded yet.
                 </div>
-              </div>
+              ) : (
+                <div className="space-y-3.5">
+                  {customerDirectory.map((guest) => {
+                    const isExpanded = expandedGuestKey === guest.key;
+                    return (
+                      <div
+                        key={guest.key}
+                        className="bg-white rounded-2xl border border-[#E2DBD0] overflow-hidden transition-colors hover:border-[#B69A63]"
+                      >
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedGuestKey((prev) => (prev === guest.key ? null : guest.key))
+                          }
+                          aria-expanded={isExpanded}
+                          className="w-full p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-left"
+                        >
+                          <div className="space-y-1 min-w-0">
+                            <div className="flex flex-wrap items-center gap-2.5">
+                              <span className="font-semibold text-[18px] text-[#20201E]">
+                                {guest.name}
+                              </span>
+                              <span className="text-[12px] px-2.5 py-0.5 rounded-full bg-[#F7F4EE] border border-[#E2DBD0] font-mono text-[#493528]">
+                                Table {guest.lastTable}
+                              </span>
+                              {guest.phone !== '—' && (
+                                <span className="inline-flex items-center gap-1 text-[13px] font-mono text-[#596B45]">
+                                  <Phone className="w-3.5 h-3.5" />
+                                  {guest.phone}
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[13px] text-[#77736D]">
+                              Last visit:{' '}
+                              {new Date(guest.lastOrderAt).toLocaleString([], {
+                                dateStyle: 'medium',
+                                timeStyle: 'short'
+                              })}
+                            </div>
+                          </div>
+
+                          <div className="flex items-center justify-between sm:justify-end gap-5 shrink-0">
+                            <div className="flex items-center gap-5 text-[14px]">
+                              <div className="text-left sm:text-right">
+                                <div className="text-[11px] uppercase tracking-wider text-[#77736D]">
+                                  Orders
+                                </div>
+                                <div className="font-mono font-semibold text-[#20201E]">
+                                  {guest.orderCount}
+                                </div>
+                              </div>
+                              <div className="text-left sm:text-right">
+                                <div className="text-[11px] uppercase tracking-wider text-[#77736D]">
+                                  Total Spend
+                                </div>
+                                <div className="font-mono font-semibold text-[#596B45]">
+                                  ₹{guest.totalSpend.toFixed(2)}
+                                </div>
+                              </div>
+                            </div>
+                            <ChevronDown
+                              className={`w-5 h-5 text-[#77736D] transition-transform duration-200 ${
+                                isExpanded ? 'rotate-180 text-[#596B45]' : ''
+                              }`}
+                            />
+                          </div>
+                        </button>
+
+                        {isExpanded && (
+                          <div className="px-5 sm:px-6 pb-5 pt-3 border-t border-[#E2DBD0] bg-[#F7F4EE]/70 space-y-3">
+                            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-[13px] bg-white p-3.5 rounded-xl border border-[#E2DBD0]">
+                              <div>
+                                <span className="text-[#77736D]">Contact Number: </span>
+                                <span className="font-mono font-semibold text-[#20201E]">
+                                  {guest.phone}
+                                </span>
+                              </div>
+                              <div>
+                                <span className="text-[#77736D]">Last Table: </span>
+                                <span className="font-semibold text-[#20201E]">
+                                  Table {guest.lastTable}
+                                </span>
+                              </div>
+                              <div>
+                                <span className="text-[#77736D]">Total Tickets: </span>
+                                <span className="font-mono font-semibold text-[#20201E]">
+                                  {guest.orders.length}
+                                </span>
+                              </div>
+                            </div>
+
+                            <div className="space-y-2">
+                              {guest.orders.map((ord) => (
+                                <div
+                                  key={ord.id}
+                                  className="p-3.5 rounded-xl bg-white border border-[#E2DBD0] flex flex-wrap items-center justify-between gap-3 text-[14px]"
+                                >
+                                  <div className="min-w-0">
+                                    <div className="flex items-center gap-2 flex-wrap">
+                                      <span className="font-mono font-semibold text-[#20201E]">
+                                        #{ord.id}
+                                      </span>
+                                      <span className="text-[11px] uppercase font-semibold px-2 py-0.5 rounded-full bg-[#EDE7DC] text-[#493528]">
+                                        {ord.status}
+                                      </span>
+                                      <span className="text-[12px] text-[#77736D]">
+                                        Table {ord.tableNumber}
+                                      </span>
+                                    </div>
+                                    <div className="text-[13px] text-[#77736D] truncate mt-0.5">
+                                      {ord.items.map((it) => `${it.quantity}× ${it.name}`).join(' · ')}
+                                    </div>
+                                  </div>
+                                  <div className="flex items-center gap-3 shrink-0">
+                                    <span className="font-mono font-semibold text-[#493528]">
+                                      ₹{ord.total.toFixed(2)}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      onClick={() => setSelectedOrder(ord)}
+                                      className="px-3 py-1.5 rounded-lg bg-[#20201E] text-[#F7F4EE] text-[12px] font-semibold"
+                                    >
+                                      Inspect
+                                    </button>
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
 
           {/* TAB 5: PAYMENTS */}
           {activeTab === 'payments' && <PaymentManager embedded />}
 
-          {/* TAB 6: ANALYTICS */}
-          {activeTab === 'analytics' && (
-            <div className="space-y-8">
-              <div className="space-y-1.5">
-                <h1 className="type-section text-[#20201E]">Hospitality Analytics</h1>
-                <p className="type-body text-[#77736D]">
-                  Computed live from current dining orders and menu items.
-                </p>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-7">
-                <div className="editorial-card bg-white space-y-5">
-                  <h2 className="type-card text-[#20201E]">Payment Channel Share</h2>
-                  <div className="space-y-4 text-[15px]">
-                    {[
-                      {
-                        label: 'Pay Online (Razorpay)',
-                        count: analyticsData.methodCounts.RAZORPAY,
-                        color: 'bg-[#596B45]'
-                      },
-                      {
-                        label: 'UPI / Card Terminal',
-                        count: analyticsData.methodCounts.upi + analyticsData.methodCounts.card,
-                        color: 'bg-[#B69A63]'
-                      },
-                      {
-                        label: 'Pay at Counter / Cash',
-                        count:
-                          analyticsData.methodCounts.PAY_AT_COUNTER +
-                          analyticsData.methodCounts.counter +
-                          analyticsData.methodCounts.cash,
-                        color: 'bg-[#171715]'
-                      }
-                    ].map((row) => {
-                      const pct = Math.round((row.count / analyticsData.totalMethods) * 100);
-                      return (
-                        <div key={row.label}>
-                          <div className="flex justify-between text-[#77736D] mb-2">
-                            <span>{row.label}</span>
-                            <span className="font-mono font-semibold text-[#20201E]">
-                              {row.count} orders ({pct}%)
-                            </span>
-                          </div>
-                          <div className="w-full bg-[#EDE7DC] h-2.5 rounded-full overflow-hidden">
-                            <div
-                              className={`${row.color} h-full rounded-full transition-all duration-500`}
-                              style={{ width: `${pct}%` }}
-                            />
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div className="editorial-card bg-white space-y-5">
-                  <h2 className="type-card text-[#20201E]">Most Ordered Dishes</h2>
-                  <div className="divide-y divide-[#E2DBD0] text-[15px]">
-                    {analyticsData.topDishes.map((dish) => (
-                      <div key={dish.name} className="py-3.5 flex items-center justify-between gap-4">
-                        <span className="font-medium text-[#20201E] truncate">{dish.name}</span>
-                        <span className="font-mono text-[#77736D] shrink-0">
-                          {dish.qty} qty · <strong className="text-[#20201E]">₹{dish.revenue}</strong>
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="md:col-span-2 editorial-card bg-[#171715] text-[#F7F4EE] space-y-5">
-                  <h2 className="type-card text-[#F7F4EE]">Kitchen Pipeline Distribution</h2>
-                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-4">
-                    {Object.entries(analyticsData.statusCounts).map(([status, count]) => (
-                      <div
-                        key={status}
-                        className="p-5 rounded-xl bg-white/[0.06] border border-white/10"
-                      >
-                        <div className="text-[13px] uppercase tracking-[0.14em] text-[#B69A63]">
-                          {status}
-                        </div>
-                        <div className="text-3xl font-mono font-semibold mt-1.5">{count}</div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            </div>
-          )}
+          {/* TAB 6: ANALYTICS (Real MongoDB Charts) */}
+          {activeTab === 'analytics' && <AnalyticsPanel />}
 
           {/* TAB: TEAM & USERS (Admin Only) */}
           {activeTab === 'users' && userRole === 'admin' && (
@@ -1435,13 +1602,14 @@ export const OwnerDashboard: React.FC = () => {
                   const res = await createStaffUser({
                     name: cleanName,
                     email: cleanEmail,
+                    phone: newUserForm.phone.trim() || undefined,
                     password: newUserForm.password,
                     role: newUserForm.role
                   });
                   setIsCreatingUser(false);
                   if (res.ok) {
                     setCreateUserError(null);
-                    setNewUserForm({ name: '', email: '', password: '', role: 'staff' });
+                    setNewUserForm({ name: '', email: '', phone: '', password: '', role: 'staff' });
                   } else {
                     setCreateUserError(res.error || 'Failed to create user account.');
                   }
@@ -1468,7 +1636,7 @@ export const OwnerDashboard: React.FC = () => {
                   }}
                   placeholder="Full Name"
                   aria-label="New user name"
-                  className="md:col-span-3 px-4 py-3 bg-[#F7F4EE] border border-[#E2DBD0] rounded-xl"
+                  className="md:col-span-2 px-4 py-3 bg-[#F7F4EE] border border-[#E2DBD0] rounded-xl"
                 />
                 <input
                   type="email"
@@ -1481,6 +1649,17 @@ export const OwnerDashboard: React.FC = () => {
                   placeholder="user@adukkala.in"
                   aria-label="New user email"
                   className="md:col-span-3 px-4 py-3 bg-[#F7F4EE] border border-[#E2DBD0] rounded-xl"
+                />
+                <input
+                  type="tel"
+                  value={newUserForm.phone}
+                  onChange={(e) => {
+                    setCreateUserError(null);
+                    setNewUserForm({ ...newUserForm, phone: e.target.value });
+                  }}
+                  placeholder="Mobile (OTP optional)"
+                  aria-label="New user phone"
+                  className="md:col-span-2 px-4 py-3 bg-[#F7F4EE] border border-[#E2DBD0] rounded-xl"
                 />
                 <input
                   type="password"
@@ -1502,7 +1681,7 @@ export const OwnerDashboard: React.FC = () => {
                     setCreateUserError(null);
                     setNewUserForm({ ...newUserForm, role: e.target.value as 'customer' | 'staff' | 'manager' });
                   }}
-                  className="md:col-span-2 px-4 py-3 bg-[#F7F4EE] border border-[#E2DBD0] rounded-xl font-medium"
+                  className="md:col-span-1 px-3 py-3 bg-[#F7F4EE] border border-[#E2DBD0] rounded-xl font-medium"
                 >
                   <option value="customer">Customer</option>
                   <option value="staff">Staff</option>
@@ -1538,7 +1717,10 @@ export const OwnerDashboard: React.FC = () => {
                           {u.isActive ? 'Active' : 'Disabled'}
                         </span>
                       </div>
-                      <div className="text-[14px] text-[#77736D] mt-0.5">{u.email}</div>
+                      <div className="text-[14px] text-[#77736D] mt-0.5">
+                        {u.email}
+                        {u.phone ? ` · ${u.phone}` : ''}
+                      </div>
                     </div>
 
                     {u.id !== authUser?.id && u.role !== 'admin' && (
@@ -1731,6 +1913,7 @@ export const OwnerDashboard: React.FC = () => {
                 </h1>
                 <p className="text-[15px] text-[#A9A39A] mt-0.5">
                   Table {selectedOrder.tableNumber} · {selectedOrder.customerName}
+                  {selectedOrder.customerPhone ? ` · ${selectedOrder.customerPhone}` : ''}
                 </p>
               </div>
               <button

@@ -19,9 +19,6 @@ const OwnerDashboard = lazy(() =>
 const QRCodeManager = lazy(() =>
   import('./components/qr/QRCodeManager').then((m) => ({ default: m.QRCodeManager }))
 );
-const WebsitePreview = lazy(() =>
-  import('./components/website/WebsitePreview').then((m) => ({ default: m.WebsitePreview }))
-);
 const LoginPage = lazy(() =>
   import('./components/auth/LoginPage').then((m) => ({ default: m.LoginPage }))
 );
@@ -62,7 +59,6 @@ const AppContent: React.FC = () => {
             {activeWorkspace === 'waiter' && <WaiterDashboard />}
             {activeWorkspace === 'owner' && <OwnerDashboard />}
             {activeWorkspace === 'qr' && <QRCodeManager />}
-            {activeWorkspace === 'website' && <WebsitePreview />}
             {activeWorkspace === 'login' && <LoginPage />}
             {activeWorkspace === 'unauthorized' && <UnauthorizedPage />}
             {activeWorkspace === 'not-found' && <NotFoundPage />}

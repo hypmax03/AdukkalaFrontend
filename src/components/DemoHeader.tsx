@@ -9,7 +9,6 @@ import {
   BellRing,
   LayoutDashboard,
   QrCode,
-  Globe,
   RotateCcw,
   ChevronDown,
   Home,
@@ -40,6 +39,7 @@ export const DemoHeader: React.FC = () => {
     getPermittedRouteForRole,
     resetDemoData,
     toastMessage,
+    toastAction,
     dismissToast,
     notificationPopup,
     dismissNotificationPopup,
@@ -184,16 +184,16 @@ export const DemoHeader: React.FC = () => {
     },
     {
       id: 'waiter',
-      label: 'Staff Terminal',
+      label: 'Staff Station',
       icon: <BellRing className="w-4 h-4" />,
       badge: incomingCount > 0 ? incomingCount : undefined,
       badgeTone: 'alert',
       group: 'operations',
-      roles: ['staff']
+      roles: ['admin', 'manager', 'staff']
     },
     {
       id: 'owner',
-      label: authUser?.role === 'staff' ? 'All Orders' : authUser?.role === 'manager' ? 'Manager' : 'Admin',
+      label: 'Dashboard',
       icon: <LayoutDashboard className="w-4 h-4" />,
       group: 'operations',
       roles: ['admin', 'manager', 'staff'],
@@ -205,13 +205,6 @@ export const DemoHeader: React.FC = () => {
       icon: <QrCode className="w-4 h-4" />,
       group: 'operations',
       roles: ['admin', 'manager']
-    },
-    {
-      id: 'website',
-      label: 'Studio',
-      icon: <Globe className="w-4 h-4" />,
-      group: 'operations',
-      roles: ['admin']
     }
   ];
 
@@ -237,14 +230,29 @@ export const DemoHeader: React.FC = () => {
               {toastMessage}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={dismissToast}
-            aria-label="Dismiss notification"
-            className="p-1 rounded-lg text-[#A9A39A] hover:text-[#F7F4EE] hover:bg-white/10 transition-colors shrink-0"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {toastAction && (
+              <button
+                type="button"
+                onClick={() => {
+                  const act = toastAction;
+                  dismissToast();
+                  act.onClick();
+                }}
+                className="px-3 py-1 rounded-lg bg-[#B69A63] hover:bg-[#C6AA73] text-[#20201E] text-[12px] font-bold uppercase tracking-[0.08em] transition-colors"
+              >
+                {toastAction.label}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={dismissToast}
+              aria-label="Dismiss notification"
+              className="p-1 rounded-lg text-[#A9A39A] hover:text-[#F7F4EE] hover:bg-white/10 transition-colors shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
       )}
 
@@ -334,8 +342,8 @@ export const DemoHeader: React.FC = () => {
               <BrandLogo tone="light" size="sm" />
             </button>
 
-            {/* Desktop Navigation (omitted on simplified landing page) */}
-            {!isSimplifiedLandingHeader && (
+            {/* Desktop Primary Navigation */}
+            {!isSimplifiedLandingHeader ? (
               <nav aria-label="Primary" className="hidden lg:flex items-center gap-1.5 xl:gap-2.5">
                 {workspaces.map((ws, idx) => {
                   const isActive = activeWorkspace === ws.id;
@@ -374,6 +382,23 @@ export const DemoHeader: React.FC = () => {
                   );
                 })}
               </nav>
+            ) : (
+              isOperationsUser &&
+              authUser && (
+                <nav aria-label="Primary" className="hidden lg:flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const target = getPermittedRouteForRole(authUser.role);
+                      handleSelectWorkspace(target.workspace, target.ownerTab);
+                    }}
+                    className="flex items-center gap-2 px-4 py-2 rounded-xl text-[14px] font-semibold bg-[#596B45] hover:bg-[#495A37] text-[#F7F4EE] transition-colors shadow-sm"
+                  >
+                    <LayoutDashboard className="w-4 h-4 text-[#B69A63]" />
+                    <span>Dashboard</span>
+                  </button>
+                </nav>
+              )
             )}
 
             {/* Right Controls */}
@@ -574,39 +599,6 @@ export const DemoHeader: React.FC = () => {
                           >
                             <ClipboardList className="w-4 h-4 text-[#B69A63]" />
                             <span>My Orders</span>
-                          </button>
-                        )}
-
-                        {authUser.role === 'admin' && (
-                          <button
-                            type="button"
-                            role="menuitem"
-                            onClick={() => {
-                              setAccountMenuOpen(false);
-                              setActiveWorkspace('owner', 'overview');
-                            }}
-                            className="w-full text-left px-3.5 py-2.5 rounded-xl text-[14px] text-[#F7F4EE] hover:bg-white/[0.08] flex items-center gap-2.5 transition-colors"
-                          >
-                            <LayoutDashboard className="w-4 h-4 text-[#B69A63]" />
-                            <span>Admin Dashboard</span>
-                          </button>
-                        )}
-
-                        {(authUser.role === 'manager' || authUser.role === 'staff') && (
-                          <button
-                            type="button"
-                            role="menuitem"
-                            onClick={() => {
-                              setAccountMenuOpen(false);
-                              const target = getPermittedRouteForRole(authUser.role);
-                              setActiveWorkspace(target.workspace, target.ownerTab);
-                            }}
-                            className="w-full text-left px-3.5 py-2.5 rounded-xl text-[14px] text-[#F7F4EE] hover:bg-white/[0.08] flex items-center gap-2.5 transition-colors"
-                          >
-                            <LayoutDashboard className="w-4 h-4 text-[#B69A63]" />
-                            <span>
-                              {authUser.role === 'manager' ? 'Manager Dashboard' : 'Staff Dashboard'}
-                            </span>
                           </button>
                         )}
 

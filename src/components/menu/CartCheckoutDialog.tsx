@@ -28,10 +28,13 @@ interface CartCheckoutDialogProps {
   cartTax: number;
   cartGrandTotal: number;
   guestProfile?: GuestProfile;
+  menuItems?: MenuItem[];
   onSubmitOrder: (payload: {
     paymentMethod: 'PAY_AT_COUNTER' | 'RAZORPAY';
     orderType?: 'dine-in';
     tableNumber?: string;
+    customerName?: string;
+    customerPhone?: string;
     specialInstructions?: string;
     idempotencyKey?: string;
   }) => Promise<{ ok: boolean; error?: string; pendingOrderId?: string; pendingOrderToken?: string }>;
@@ -60,10 +63,14 @@ export const CartCheckoutDialog: React.FC<CartCheckoutDialogProps> = ({
   cartTotal,
   cartTax,
   cartGrandTotal,
+  guestProfile,
+  menuItems,
   onSubmitOrder,
   onSwitchPendingToCounter,
   isSubmitting
 }) => {
+  const [customerName, setCustomerName] = useState(guestProfile?.name || '');
+  const [customerPhone, setCustomerPhone] = useState(guestProfile?.phone || '');
   const [specialInstructions, setSpecialInstructions] = useState('');
   const [selectedPaymentMethod, setSelectedPaymentMethod] = useState<'PAY_AT_COUNTER' | 'RAZORPAY'>(
     'PAY_AT_COUNTER'
@@ -79,6 +86,12 @@ export const CartCheckoutDialog: React.FC<CartCheckoutDialogProps> = ({
   const activeTableInfo = tables.find((t) => t.id === currentTable);
   const tableLabel = formatTableLabel(currentTable);
   const totalCount = cart.reduce((sum, item) => sum + item.quantity, 0);
+  const liveCatalogMap = menuItems ? new Map(menuItems.map((m) => [m.id, m])) : null;
+  const isItemOutOfStock = (menuItem: MenuItem) => {
+    const live = liveCatalogMap ? liveCatalogMap.get(menuItem.id) : menuItem;
+    return !live || !live.isAvailable;
+  };
+  const hasOutOfStockItem = cart.some((ci) => isItemOutOfStock(ci.menuItem));
 
   const appendInstructionChip = (chip: string) => {
     setSpecialInstructions((prev) => {
@@ -90,6 +103,10 @@ export const CartCheckoutDialog: React.FC<CartCheckoutDialogProps> = ({
   const handlePlaceOrder = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSubmitting || cart.length === 0) return;
+    if (hasOutOfStockItem) {
+      setSubmitError('One or more dishes in your cart are Out of Stock. Please remove them to continue.');
+      return;
+    }
     setSubmitError(null);
 
     if (selectedPaymentMethod === 'PAY_AT_COUNTER' && pendingRetryOrder && onSwitchPendingToCounter) {
@@ -107,6 +124,8 @@ export const CartCheckoutDialog: React.FC<CartCheckoutDialogProps> = ({
       paymentMethod: selectedPaymentMethod,
       orderType: 'dine-in',
       tableNumber: currentTable,
+      customerName: customerName.trim() || undefined,
+      customerPhone: customerPhone.trim() || undefined,
       specialInstructions: specialInstructions.trim() || undefined,
       idempotencyKey: submissionKey
     });
@@ -198,10 +217,14 @@ export const CartCheckoutDialog: React.FC<CartCheckoutDialogProps> = ({
             ) : (
               <>
                 <div className="space-y-3">
-                  {cart.map(({ menuItem, quantity, notes }) => (
+                  {cart.map(({ menuItem, quantity, notes }) => {
+                    const outOfStock = isItemOutOfStock(menuItem);
+                    return (
                     <div
                       key={menuItem.id}
-                      className="p-3.5 sm:p-4 bg-white rounded-2xl border border-[#E2DBD0] flex flex-col sm:flex-row sm:items-center justify-between gap-3.5"
+                      className={`p-3.5 sm:p-4 bg-white rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 ${
+                        outOfStock ? 'border-rose-300 bg-rose-50/40' : 'border-[#E2DBD0]'
+                      }`}
                     >
                       <div className="flex items-center gap-3.5 min-w-0">
                         <img
@@ -209,10 +232,12 @@ export const CartCheckoutDialog: React.FC<CartCheckoutDialogProps> = ({
                           alt={menuItem.name}
                           width={800}
                           height={600}
-                          className="w-16 h-16 rounded-xl object-cover shrink-0 bg-[#EDE7DC]"
+                          className={`w-16 h-16 rounded-xl object-cover shrink-0 bg-[#EDE7DC] ${
+                            outOfStock ? 'grayscale opacity-70' : ''
+                          }`}
                         />
                         <div className="min-w-0 space-y-0.5">
-                          <div className="flex items-center gap-2">
+                          <div className="flex items-center gap-2 flex-wrap">
                             <span
                               className={`w-2.5 h-2.5 rounded-full shrink-0 ${
                                 menuItem.isVeg ? 'bg-[#596B45]' : 'bg-rose-700'
@@ -221,6 +246,11 @@ export const CartCheckoutDialog: React.FC<CartCheckoutDialogProps> = ({
                             <div className="text-[15px] sm:text-[17px] font-semibold text-[#20201E] truncate">
                               {menuItem.name}
                             </div>
+                            {outOfStock && (
+                              <span className="text-[11px] font-bold uppercase px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 border border-rose-200">
+                                Out of Stock
+                              </span>
+                            )}
                           </div>
                           <div className="text-[13px] sm:text-[14px] text-[#77736D] font-mono">
                             ₹{menuItem.price} each
@@ -237,7 +267,7 @@ export const CartCheckoutDialog: React.FC<CartCheckoutDialogProps> = ({
                         <div className="flex items-center gap-2 bg-[#F7F4EE] border border-[#E2DBD0] rounded-xl px-2.5 py-1.5">
                           <button
                             type="button"
-                            disabled={quantity <= 1}
+                            disabled={quantity <= 1 || outOfStock}
                             onClick={() => onUpdateQty(menuItem.id, quantity - 1)}
                             aria-label={`Decrease ${menuItem.name}`}
                             className="p-1 text-[#20201E] hover:text-[#493528] disabled:opacity-35 disabled:cursor-not-allowed"
@@ -249,9 +279,10 @@ export const CartCheckoutDialog: React.FC<CartCheckoutDialogProps> = ({
                           </span>
                           <button
                             type="button"
+                            disabled={outOfStock}
                             onClick={() => onAddItem(menuItem, 1)}
                             aria-label={`Increase ${menuItem.name}`}
-                            className="p-1 text-[#20201E] hover:text-[#596B45]"
+                            className="p-1 text-[#20201E] hover:text-[#596B45] disabled:opacity-35"
                           >
                             <Plus className="w-4 h-4" />
                           </button>
@@ -272,7 +303,44 @@ export const CartCheckoutDialog: React.FC<CartCheckoutDialogProps> = ({
                         </button>
                       </div>
                     </div>
-                  ))}
+                  );
+                  })}
+                </div>
+
+                {/* Guest Name & Contact Number */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label
+                      htmlFor="table-order-name"
+                      className="block font-semibold text-[#20201E] text-[13px] mb-1"
+                    >
+                      Guest Name (Optional)
+                    </label>
+                    <input
+                      id="table-order-name"
+                      type="text"
+                      value={customerName}
+                      onChange={(e) => setCustomerName(e.target.value)}
+                      placeholder="e.g. Arun"
+                      className="w-full px-3.5 py-2.5 bg-white border border-[#E2DBD0] rounded-xl text-[14px] focus:border-[#596B45] focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="table-order-phone"
+                      className="block font-semibold text-[#20201E] text-[13px] mb-1"
+                    >
+                      Contact Number (Optional)
+                    </label>
+                    <input
+                      id="table-order-phone"
+                      type="tel"
+                      value={customerPhone}
+                      onChange={(e) => setCustomerPhone(e.target.value)}
+                      placeholder="e.g. +91 98765 43210"
+                      className="w-full px-3.5 py-2.5 bg-white border border-[#E2DBD0] rounded-xl text-[14px] focus:border-[#596B45] focus:outline-none"
+                    />
+                  </div>
                 </div>
 
                 {/* Optional Special Instructions */}
@@ -367,7 +435,7 @@ export const CartCheckoutDialog: React.FC<CartCheckoutDialogProps> = ({
             </button>
             <button
               type="submit"
-              disabled={isSubmitting || cart.length === 0}
+              disabled={isSubmitting || cart.length === 0 || hasOutOfStockItem}
               className="btn-editorial-primary flex-1 disabled:opacity-40"
             >
               <span>

@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useDemo } from '../../context/DemoContext';
 import { BrandLogo } from '../common/BrandLogo';
 import { formatPaymentStatusLabel } from '../../utils/paymentDisplay';
@@ -13,11 +13,8 @@ import {
   LogOut,
   ShoppingBag,
   UtensilsCrossed,
-  LayoutDashboard,
-  QrCode,
-  Globe,
-  BellRing,
-  Settings
+  Phone,
+  CheckCircle2
 } from 'lucide-react';
 
 function statusBadgeClass(status: OrderStatus): string {
@@ -44,11 +41,15 @@ export const ProfilePage: React.FC = () => {
     myOrders,
     refreshAuth,
     refreshMyOrders,
+    updateMyPhone,
     setActiveWorkspace,
     setActiveOrderId,
-    getPermittedRouteForRole,
     logoutStaff
   } = useDemo();
+
+  const [phoneDraft, setPhoneDraft] = useState<string | null>(null);
+  const [savingPhone, setSavingPhone] = useState(false);
+  const phoneInput = phoneDraft ?? (authUser?.phone || '');
 
   useEffect(() => {
     void refreshAuth();
@@ -71,9 +72,17 @@ export const ProfilePage: React.FC = () => {
       })
     : 'Active Account';
 
-  const permitted = getPermittedRouteForRole(authUser.role);
-  const isOperations = ['admin', 'manager', 'staff'].includes(authUser.role);
   const visibleMyOrders = myOrders.filter((o) => o.status !== 'CANCELLED');
+
+  const handleSavePhone = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingPhone(true);
+    const res = await updateMyPhone(phoneInput);
+    if (res.ok) {
+      setPhoneDraft(null);
+    }
+    setSavingPhone(false);
+  };
 
   return (
     <div className="min-h-[calc(100vh-80px)] bg-[#F7F4EE] text-[#20201E] py-10 sm:py-16">
@@ -88,16 +97,6 @@ export const ProfilePage: React.FC = () => {
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
-            {isOperations && (
-              <button
-                type="button"
-                onClick={() => setActiveWorkspace(permitted.workspace, permitted.ownerTab)}
-                className="btn-editorial-primary"
-              >
-                <LayoutDashboard className="w-4 h-4" />
-                <span>Open {authUser.role.toUpperCase()} Dashboard</span>
-              </button>
-            )}
             <button
               type="button"
               onClick={() => setActiveWorkspace('landing')}
@@ -156,6 +155,14 @@ export const ProfilePage: React.FC = () => {
                     Email
                   </span>
                   <span className="text-right break-all">{authUser.email}</span>
+                </div>
+
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-[#A9A39A] flex items-center gap-2">
+                    <Phone className="w-4 h-4 text-[#B69A63]" />
+                    Mobile
+                  </span>
+                  <span className="font-mono text-right">{authUser.phone || 'Not linked'}</span>
                 </div>
 
                 <div className="flex items-center justify-between gap-3">
@@ -284,167 +291,43 @@ export const ProfilePage: React.FC = () => {
             ) : (
               <div className="editorial-card bg-white space-y-6">
                 <div className="border-b border-[#E2DBD0] pb-4">
-                  <div className="type-eyebrow text-[#596B45]">Authorized Workspaces</div>
+                  <div className="type-eyebrow text-[#596B45]">Account Security &amp; Contact</div>
                   <h2 className="type-card text-[#20201E] mt-1">
-                    {authUser.role === 'admin'
-                      ? 'Administrator Controls'
-                      : authUser.role === 'manager'
-                        ? 'Manager Operations'
-                        : 'Staff Service Terminal'}
+                    {authUser.name} · {authUser.role.toUpperCase()}
                   </h2>
                   <p className="text-[14px] text-[#77736D] mt-1">
-                    Quick navigation to the portals authorized for your role.
+                    Use the top navigation bar&apos;s <strong>Dashboard</strong> item to open your operational tools. Manage your verified mobile number for OTP sign-in below.
                   </p>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                  {authUser.role === 'staff' && (
-                    <>
+                <form onSubmit={handleSavePhone} className="space-y-4">
+                  <div>
+                    <label
+                      htmlFor="profile-phone-input"
+                      className="block text-[13px] font-semibold text-[#20201E] mb-1.5"
+                    >
+                      Mobile Number (for Mobile + OTP Sign-In)
+                    </label>
+                    <div className="flex flex-col sm:flex-row gap-3">
+                      <input
+                        id="profile-phone-input"
+                        type="tel"
+                        value={phoneInput}
+                        onChange={(e) => setPhoneDraft(e.target.value)}
+                        placeholder="+91 98765 43210"
+                        className="flex-1 px-4 py-2.5 rounded-xl bg-[#F7F4EE] border border-[#E2DBD0] text-[14px] text-[#20201E] focus:outline-none focus:border-[#596B45]"
+                      />
                       <button
-                        type="button"
-                        onClick={() => setActiveWorkspace('waiter')}
-                        className="p-4 rounded-xl bg-[#F7F4EE] border border-[#E2DBD0] hover:border-[#596B45] text-left flex items-center justify-between gap-3 transition-colors"
+                        type="submit"
+                        disabled={savingPhone}
+                        className="btn-editorial-primary shrink-0 disabled:opacity-60"
                       >
-                        <div className="flex items-center gap-3">
-                          <BellRing className="w-5 h-5 text-[#596B45]" />
-                          <div>
-                            <div className="font-semibold text-[15px]">Staff Terminal</div>
-                            <div className="text-[13px] text-[#77736D]">Live floor &amp; kitchen queue</div>
-                          </div>
-                        </div>
-                        <ArrowRight className="w-4 h-4 text-[#77736D]" />
+                        <CheckCircle2 className="w-4 h-4" />
+                        <span>{savingPhone ? 'Saving...' : 'Save Mobile'}</span>
                       </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setActiveWorkspace('owner', 'orders')}
-                        className="p-4 rounded-xl bg-[#F7F4EE] border border-[#E2DBD0] hover:border-[#596B45] text-left flex items-center justify-between gap-3 transition-colors"
-                      >
-                        <div className="flex items-center gap-3">
-                          <ShoppingBag className="w-5 h-5 text-[#596B45]" />
-                          <div>
-                            <div className="font-semibold text-[15px]">All Orders</div>
-                            <div className="text-[13px] text-[#77736D]">Order statuses &amp; payments</div>
-                          </div>
-                        </div>
-                        <ArrowRight className="w-4 h-4 text-[#77736D]" />
-                      </button>
-                    </>
-                  )}
-
-                  {authUser.role === 'manager' && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => setActiveWorkspace('owner', 'orders')}
-                        className="p-4 rounded-xl bg-[#F7F4EE] border border-[#E2DBD0] hover:border-[#596B45] text-left flex items-center justify-between gap-3 transition-colors"
-                      >
-                        <div className="flex items-center gap-3">
-                          <LayoutDashboard className="w-5 h-5 text-[#596B45]" />
-                          <div>
-                            <div className="font-semibold text-[15px]">Manager Dashboard</div>
-                            <div className="text-[13px] text-[#77736D]">Orders, menu &amp; reviews</div>
-                          </div>
-                        </div>
-                        <ArrowRight className="w-4 h-4 text-[#77736D]" />
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setActiveWorkspace('qr')}
-                        className="p-4 rounded-xl bg-[#F7F4EE] border border-[#E2DBD0] hover:border-[#596B45] text-left flex items-center justify-between gap-3 transition-colors"
-                      >
-                        <div className="flex items-center gap-3">
-                          <QrCode className="w-5 h-5 text-[#596B45]" />
-                          <div>
-                            <div className="font-semibold text-[15px]">Tables &amp; QR</div>
-                            <div className="text-[13px] text-[#77736D]">Manage table status &amp; QR codes</div>
-                          </div>
-                        </div>
-                        <ArrowRight className="w-4 h-4 text-[#77736D]" />
-                      </button>
-                    </>
-                  )}
-
-                  {authUser.role === 'admin' && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => setActiveWorkspace('owner', 'overview')}
-                        className="p-4 rounded-xl bg-[#F7F4EE] border border-[#E2DBD0] hover:border-[#596B45] text-left flex items-center justify-between gap-3 transition-colors"
-                      >
-                        <div className="flex items-center gap-3">
-                          <LayoutDashboard className="w-5 h-5 text-[#596B45]" />
-                          <div>
-                            <div className="font-semibold text-[15px]">Admin Dashboard</div>
-                            <div className="text-[13px] text-[#77736D]">Full overview &amp; analytics</div>
-                          </div>
-                        </div>
-                        <ArrowRight className="w-4 h-4 text-[#77736D]" />
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setActiveWorkspace('owner', 'users')}
-                        className="p-4 rounded-xl bg-[#F7F4EE] border border-[#E2DBD0] hover:border-[#596B45] text-left flex items-center justify-between gap-3 transition-colors"
-                      >
-                        <div className="flex items-center gap-3">
-                          <ShieldCheck className="w-5 h-5 text-[#596B45]" />
-                          <div>
-                            <div className="font-semibold text-[15px]">Team &amp; Users</div>
-                            <div className="text-[13px] text-[#77736D]">Manage user roles &amp; access</div>
-                          </div>
-                        </div>
-                        <ArrowRight className="w-4 h-4 text-[#77736D]" />
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setActiveWorkspace('qr')}
-                        className="p-4 rounded-xl bg-[#F7F4EE] border border-[#E2DBD0] hover:border-[#596B45] text-left flex items-center justify-between gap-3 transition-colors"
-                      >
-                        <div className="flex items-center gap-3">
-                          <QrCode className="w-5 h-5 text-[#596B45]" />
-                          <div>
-                            <div className="font-semibold text-[15px]">Tables &amp; QR</div>
-                            <div className="text-[13px] text-[#77736D]">Dining tables &amp; QR printing</div>
-                          </div>
-                        </div>
-                        <ArrowRight className="w-4 h-4 text-[#77736D]" />
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setActiveWorkspace('website')}
-                        className="p-4 rounded-xl bg-[#F7F4EE] border border-[#E2DBD0] hover:border-[#596B45] text-left flex items-center justify-between gap-3 transition-colors"
-                      >
-                        <div className="flex items-center gap-3">
-                          <Globe className="w-5 h-5 text-[#596B45]" />
-                          <div>
-                            <div className="font-semibold text-[15px]">Site Studio</div>
-                            <div className="text-[13px] text-[#77736D]">Storefront branding &amp; content</div>
-                          </div>
-                        </div>
-                        <ArrowRight className="w-4 h-4 text-[#77736D]" />
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setActiveWorkspace('owner', 'settings')}
-                        className="p-4 rounded-xl bg-[#F7F4EE] border border-[#E2DBD0] hover:border-[#596B45] text-left flex items-center justify-between gap-3 transition-colors sm:col-span-2"
-                      >
-                        <div className="flex items-center gap-3">
-                          <Settings className="w-5 h-5 text-[#596B45]" />
-                          <div>
-                            <div className="font-semibold text-[15px]">Venue Settings</div>
-                            <div className="text-[13px] text-[#77736D]">Hours, contact &amp; restaurant config</div>
-                          </div>
-                        </div>
-                        <ArrowRight className="w-4 h-4 text-[#77736D]" />
-                      </button>
-                    </>
-                  )}
-                </div>
+                    </div>
+                  </div>
+                </form>
               </div>
             )}
           </div>

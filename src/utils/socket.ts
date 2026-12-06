@@ -3,6 +3,7 @@ import type {
   FoodReviewRecord,
   MenuItem,
   Order,
+  StaffCallRecord,
   TableInfo,
   WebsiteConfig
 } from '../types';
@@ -13,6 +14,18 @@ export type SocketConnectionState =
   | 'connecting'
   | 'connected'
   | 'reconnecting';
+
+export interface StaffCallPayload {
+  eventId?: string;
+  emittedAt?: number;
+  staffCall: StaffCallRecord;
+}
+
+export interface StaffStationSyncPayload {
+  eventId?: string;
+  emittedAt?: number;
+  archivedOrderIds?: string[];
+}
 
 export interface OrderRealtimePayload {
   eventId?: string;

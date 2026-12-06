@@ -345,6 +345,8 @@ export const RestaurantStorefront: React.FC<RestaurantStorefrontProps> = ({
     paymentMethod: 'PAY_AT_COUNTER' | 'RAZORPAY';
     orderType?: 'dine-in';
     tableNumber?: string;
+    customerName?: string;
+    customerPhone?: string;
     specialInstructions?: string;
     idempotencyKey?: string;
   }): Promise<{ ok: boolean; error?: string; pendingOrderId?: string; pendingOrderToken?: string }> => {
@@ -359,6 +361,8 @@ export const RestaurantStorefront: React.FC<RestaurantStorefrontProps> = ({
       paymentMethod: payload.paymentMethod,
       orderType: payload.orderType,
       tableNumber: payload.tableNumber,
+      customerName: payload.customerName,
+      customerPhone: payload.customerPhone,
       specialInstructions: payload.specialInstructions,
       idempotencyKey: payload.idempotencyKey
     });
@@ -1564,11 +1568,11 @@ export const RestaurantStorefront: React.FC<RestaurantStorefrontProps> = ({
                     </button>
                     <button
                       type="button"
-                      onClick={() => setActiveWorkspace('website')}
+                      onClick={() => setActiveWorkspace('tracking')}
                       className="w-full py-4 px-7 rounded-[10px] border border-white/25 hover:bg-white/10 text-[#F7F4EE] text-[15px] font-medium flex items-center justify-center gap-2.5 transition-colors"
                     >
                       <MessageCircle className="w-5 h-5 text-[#B69A63]" />
-                      <span>Configure Address &amp; Hours in Studio</span>
+                      <span>Track Order &amp; Table Concierge</span>
                     </button>
                   </div>
                 </div>
@@ -1606,13 +1610,6 @@ export const RestaurantStorefront: React.FC<RestaurantStorefrontProps> = ({
                   className="px-5 py-3 rounded-xl bg-[#F7F4EE] border border-[#E2DBD0] hover:border-[#596B45] text-[15px] font-medium text-[#20201E] transition-colors"
                 >
                   QR Standees
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setActiveWorkspace('website')}
-                  className="px-5 py-3 rounded-xl bg-[#F7F4EE] border border-[#E2DBD0] hover:border-[#596B45] text-[15px] font-medium text-[#20201E] transition-colors"
-                >
-                  Site Studio
                 </button>
               </div>
             </div>
@@ -1811,6 +1808,7 @@ export const RestaurantStorefront: React.FC<RestaurantStorefrontProps> = ({
         cartTax={cartTax}
         cartGrandTotal={cartGrandTotal}
         guestProfile={guestProfile}
+        menuItems={menuItems}
         onSubmitOrder={handleOrderSubmit}
         onSwitchPendingToCounter={handleSwitchPendingToCounter}
         isSubmitting={isSubmitting}

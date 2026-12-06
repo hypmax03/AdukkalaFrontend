@@ -40,13 +40,13 @@ export const MobileBottomNav: React.FC = () => {
     ? orders.filter((o) => o.tableNumber === currentTable).length
     : 0;
 
+  const isOperationsUser = Boolean(
+    authUser && ['admin', 'manager', 'staff'].includes(authUser.role)
+  );
+
   const isAccountActive =
     activeWorkspace === 'login' ||
-    activeWorkspace === 'profile' ||
-    activeWorkspace === 'owner' ||
-    activeWorkspace === 'waiter' ||
-    activeWorkspace === 'qr' ||
-    activeWorkspace === 'website';
+    activeWorkspace === 'profile';
 
   const handleAccountTap = () => {
     if (authUser) {
@@ -62,7 +62,10 @@ export const MobileBottomNav: React.FC = () => {
       aria-label="Mobile Bottom Navigation"
       className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-[#F7F4EE]/95 backdrop-blur-md border-t border-[#E2DBD0] shadow-[0_-4px_20px_rgba(32,32,30,0.06)]"
     >
-      <div ref={menuRef} className="relative grid grid-cols-3 h-16 max-w-lg mx-auto px-1">
+      <div
+        ref={menuRef}
+        className={`relative grid ${isOperationsUser ? 'grid-cols-4' : 'grid-cols-3'} h-16 max-w-lg mx-auto px-1`}
+      >
         <button
           type="button"
           onClick={() => {
@@ -104,6 +107,25 @@ export const MobileBottomNav: React.FC = () => {
           </div>
           <span>Orders</span>
         </button>
+
+        {isOperationsUser && authUser && (
+          <button
+            type="button"
+            onClick={() => {
+              setAccountMenuOpen(false);
+              const dest = getPermittedRouteForRole(authUser.role);
+              setActiveWorkspace(dest.workspace, dest.ownerTab);
+            }}
+            className={`relative flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors ${
+              activeWorkspace === 'owner' || activeWorkspace === 'waiter' || activeWorkspace === 'qr'
+                ? 'text-[#596B45] font-semibold'
+                : 'text-[#77736D]'
+            }`}
+          >
+            <LayoutDashboard className="w-5 h-5" />
+            <span>Dashboard</span>
+          </button>
+        )}
 
         <button
           type="button"
@@ -159,39 +181,6 @@ export const MobileBottomNav: React.FC = () => {
                 >
                   <ClipboardList className="w-4 h-4 text-[#B69A63]" />
                   <span>My Orders</span>
-                </button>
-              )}
-
-              {authUser.role === 'admin' && (
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setAccountMenuOpen(false);
-                    setActiveWorkspace('owner', 'overview');
-                  }}
-                  className="w-full text-left px-3 py-2 rounded-xl text-[14px] text-[#F7F4EE] hover:bg-white/[0.08] flex items-center gap-2.5 transition-colors"
-                >
-                  <LayoutDashboard className="w-4 h-4 text-[#B69A63]" />
-                  <span>Admin Dashboard</span>
-                </button>
-              )}
-
-              {(authUser.role === 'manager' || authUser.role === 'staff') && (
-                <button
-                  type="button"
-                  role="menuitem"
-                  onClick={() => {
-                    setAccountMenuOpen(false);
-                    const dest = getPermittedRouteForRole(authUser.role);
-                    setActiveWorkspace(dest.workspace, dest.ownerTab);
-                  }}
-                  className="w-full text-left px-3 py-2 rounded-xl text-[14px] text-[#F7F4EE] hover:bg-white/[0.08] flex items-center gap-2.5 transition-colors"
-                >
-                  <LayoutDashboard className="w-4 h-4 text-[#B69A63]" />
-                  <span>
-                    {authUser.role === 'manager' ? 'Manager Dashboard' : 'Staff Dashboard'}
-                  </span>
                 </button>
               )}
 

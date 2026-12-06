@@ -64,6 +64,8 @@ export const OrderTracking: React.FC = () => {
     guestProfile,
     updateGuestProfile,
     signOutGuest,
+    activeTableCall,
+    requestStaffCall,
     showToast,
     setActiveWorkspace
   } = useDemo();
@@ -98,6 +100,13 @@ export const OrderTracking: React.FC = () => {
     'PAY_AT_COUNTER'
   );
   const [checkoutNotes, setCheckoutNotes] = useState<string>('');
+  const [checkoutCustomerName, setCheckoutCustomerName] = useState<string>(
+    () => authUser?.name || guestProfile.name || ''
+  );
+  const [checkoutCustomerPhone, setCheckoutCustomerPhone] = useState<string>(
+    () => authUser?.phone || guestProfile.phone || ''
+  );
+  const [isCallingStaff, setIsCallingStaff] = useState<boolean>(false);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
   const [isPlacingTabOrder, setIsPlacingTabOrder] = useState<boolean>(false);
   const [pendingTabOrder, setPendingTabOrder] = useState<{ id: string; token?: string } | null>(null);
@@ -191,9 +200,19 @@ export const OrderTracking: React.FC = () => {
     });
   };
 
+  const liveMenuMap = new Map(menuItems.map((m) => [m.id, m]));
+  const hasOutOfStockCartItem = cart.some((ci) => {
+    const live = liveMenuMap.get(ci.menuItem.id);
+    return !live || !live.isAvailable;
+  });
+
   const handleTabCheckoutSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isPlacingTabOrder || cart.length === 0) return;
+    if (hasOutOfStockCartItem) {
+      setCheckoutError('One or more dishes in your cart are currently Out of Stock. Please remove them first.');
+      return;
+    }
     setCheckoutError(null);
     setIsPlacingTabOrder(true);
 
@@ -213,6 +232,8 @@ export const OrderTracking: React.FC = () => {
       paymentMethod: checkoutPaymentMethod,
       orderType: 'dine-in',
       tableNumber: currentTable,
+      customerName: checkoutCustomerName.trim() || undefined,
+      customerPhone: checkoutCustomerPhone.trim() || undefined,
       specialInstructions: checkoutNotes.trim() || undefined,
       idempotencyKey: checkoutIdempotencyKey
     });
@@ -484,10 +505,15 @@ export const OrderTracking: React.FC = () => {
 
                 {/* Selected Items */}
                 <div className="space-y-3">
-                  {cart.map(({ menuItem, quantity, notes }) => (
+                  {cart.map(({ menuItem, quantity, notes }) => {
+                    const liveItem = liveMenuMap.get(menuItem.id);
+                    const outOfStock = !liveItem || !liveItem.isAvailable;
+                    return (
                     <div
                       key={menuItem.id}
-                      className="p-3.5 bg-[#F7F4EE]/70 rounded-xl border border-[#E2DBD0] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                      className={`p-3.5 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                        outOfStock ? 'bg-rose-50/60 border-rose-300' : 'bg-[#F7F4EE]/70 border-[#E2DBD0]'
+                      }`}
                     >
                       <div className="flex items-center gap-3 min-w-0">
                         <img
@@ -495,11 +521,20 @@ export const OrderTracking: React.FC = () => {
                           alt={menuItem.name}
                           width={120}
                           height={90}
-                          className="w-14 h-14 rounded-lg object-cover shrink-0 bg-[#EDE7DC]"
+                          className={`w-14 h-14 rounded-lg object-cover shrink-0 bg-[#EDE7DC] ${
+                            outOfStock ? 'grayscale opacity-70' : ''
+                          }`}
                         />
                         <div className="min-w-0">
-                          <div className="font-semibold text-[15px] text-[#20201E] truncate">
-                            {menuItem.name}
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <div className="font-semibold text-[15px] text-[#20201E] truncate">
+                              {menuItem.name}
+                            </div>
+                            {outOfStock && (
+                              <span className="text-[11px] font-bold uppercase px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 border border-rose-200">
+                                Out of Stock
+                              </span>
+                            )}
                           </div>
                           <div className="text-[13px] font-mono text-[#77736D]">
                             ₹{menuItem.price} each
@@ -514,7 +549,7 @@ export const OrderTracking: React.FC = () => {
                         <div className="flex items-center gap-2 bg-white border border-[#E2DBD0] rounded-xl px-2.5 py-1">
                           <button
                             type="button"
-                            disabled={quantity <= 1}
+                            disabled={quantity <= 1 || outOfStock}
                             onClick={() => updateCartQuantity(menuItem.id, quantity - 1)}
                             aria-label={`Decrease ${menuItem.name}`}
                             className="p-1 text-[#20201E] disabled:opacity-35"
@@ -526,9 +561,10 @@ export const OrderTracking: React.FC = () => {
                           </span>
                           <button
                             type="button"
+                            disabled={outOfStock}
                             onClick={() => addToCart(menuItem, 1)}
                             aria-label={`Increase ${menuItem.name}`}
-                            className="p-1 text-[#20201E] hover:text-[#596B45]"
+                            className="p-1 text-[#20201E] hover:text-[#596B45] disabled:opacity-35"
                           >
                             <Plus className="w-4 h-4" />
                           </button>
@@ -548,7 +584,43 @@ export const OrderTracking: React.FC = () => {
                         </button>
                       </div>
                     </div>
-                  ))}
+                  );
+                  })}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <div>
+                    <label
+                      htmlFor="tab-guest-name"
+                      className="block text-[14px] font-semibold text-[#20201E] mb-1.5"
+                    >
+                      Your Name (Optional)
+                    </label>
+                    <input
+                      id="tab-guest-name"
+                      type="text"
+                      value={checkoutCustomerName}
+                      onChange={(e) => setCheckoutCustomerName(e.target.value)}
+                      placeholder="e.g. Arun Nair"
+                      className="w-full px-4 py-2.5 bg-[#F7F4EE] border border-[#E2DBD0] rounded-xl text-[14px] focus:border-[#596B45] focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="tab-guest-phone"
+                      className="block text-[14px] font-semibold text-[#20201E] mb-1.5"
+                    >
+                      Contact Number (Optional)
+                    </label>
+                    <input
+                      id="tab-guest-phone"
+                      type="tel"
+                      value={checkoutCustomerPhone}
+                      onChange={(e) => setCheckoutCustomerPhone(e.target.value)}
+                      placeholder="e.g. +91 98765 43210"
+                      className="w-full px-4 py-2.5 bg-[#F7F4EE] border border-[#E2DBD0] rounded-xl text-[14px] focus:border-[#596B45] focus:outline-none"
+                    />
+                  </div>
                 </div>
 
                 <div>
@@ -629,7 +701,7 @@ export const OrderTracking: React.FC = () => {
                   </button>
                   <button
                     type="submit"
-                    disabled={isPlacingTabOrder}
+                    disabled={isPlacingTabOrder || hasOutOfStockCartItem}
                     className="btn-editorial-primary flex-1 disabled:opacity-50"
                   >
                     <span>
@@ -1065,20 +1137,42 @@ export const OrderTracking: React.FC = () => {
                           Table Concierge
                         </div>
                         <div className="text-[15px] text-[#77736D] mt-0.5">
-                          Request water, cutlery, or waiter assistance
+                          {activeTableCall && activeTableCall.tableNumber === order.tableNumber
+                            ? activeTableCall.status === 'acknowledged'
+                              ? `Request acknowledged by ${activeTableCall.acknowledgedBy || 'team'} — arriving shortly`
+                              : 'Waiting for Staff & Manager response…'
+                            : 'Request water, cutlery, or waiter assistance'}
                         </div>
                       </div>
                     </div>
                     <button
                       type="button"
-                      onClick={() =>
-                        showToast(
-                          `Waiter notified for Table ${order.tableNumber}. Service arriving shortly.`
-                        )
-                      }
-                      className="btn-editorial-secondary shrink-0"
+                      disabled={isCallingStaff}
+                      onClick={async () => {
+                        setIsCallingStaff(true);
+                        await requestStaffCall({
+                          tableNumber: order.tableNumber,
+                          customerName:
+                            checkoutCustomerName || order.customerName || authUser?.name || undefined,
+                          customerPhone:
+                            checkoutCustomerPhone || order.customerPhone || authUser?.phone || undefined,
+                          orderNumber: order.id
+                        });
+                        setIsCallingStaff(false);
+                      }}
+                      className={`btn-editorial-secondary shrink-0 ${
+                        activeTableCall && activeTableCall.tableNumber === order.tableNumber
+                          ? 'border-[#596B45] text-[#596B45] bg-[#596B45]/10'
+                          : ''
+                      }`}
                     >
-                      Call Waiter
+                      {isCallingStaff
+                        ? 'Notifying Team...'
+                        : activeTableCall && activeTableCall.tableNumber === order.tableNumber
+                          ? activeTableCall.status === 'acknowledged'
+                            ? 'Help On The Way'
+                            : 'Call Sent (Notify Again)'
+                          : 'Call Staff & Manager'}
                     </button>
                   </div>
                 </div>

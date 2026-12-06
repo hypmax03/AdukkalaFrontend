@@ -59,9 +59,9 @@ export const SwiggyAddButton: React.FC<SwiggyAddButtonProps> = ({
     return (
       <div className={wrapperClass}>
         <div
-          className={`${pillDimensions} px-3 rounded-xl bg-[#EDE7DC] border border-[#E2DBD0] text-[#77736D] font-semibold inline-flex items-center justify-center shadow-sm`}
+          className={`${pillDimensions} px-3 rounded-xl bg-[#EDE7DC] border border-rose-200/80 text-rose-800 font-semibold inline-flex items-center justify-center shadow-sm whitespace-nowrap`}
         >
-          Unavailable
+          Out of Stock
         </div>
       </div>
     );

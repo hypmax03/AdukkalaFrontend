@@ -343,8 +343,8 @@ export const FoodDetailDialog: React.FC<FoodDetailDialogProps> = ({
               </button>
             </>
           ) : (
-            <div className="w-full text-center py-2 text-[16px] font-medium text-[#77736D]">
-              This dish is currently unavailable.
+            <div className="w-full text-center py-2.5 px-4 rounded-xl bg-rose-50 border border-rose-200 text-[15px] font-semibold text-rose-800">
+              Out of Stock — This dish is currently unavailable.
             </div>
           )}
         </div>
