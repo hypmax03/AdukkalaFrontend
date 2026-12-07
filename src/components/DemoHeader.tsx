@@ -1,7 +1,9 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useDemo } from '../context/DemoContext';
-import type { WorkspaceType, UserRole, OwnerTabType } from '../types';
+import type { WorkspaceType, UserRole, OwnerTabType, MenuItem } from '../types';
 import { formatTableLabel } from '../utils/tableDisplay';
+import { getFoodSearchSuggestions } from '../utils/menuFilter';
+import { SearchSuggestionsDropdown } from './menu/SearchSuggestionsDropdown';
 import { BrandLogo } from './common/BrandLogo';
 import { ModalDialog } from './common/ModalDialog';
 import {
@@ -44,21 +46,37 @@ export const DemoHeader: React.FC = () => {
     notificationPopup,
     dismissNotificationPopup,
     getOrderRemainingSeconds,
+    menuItems,
     requestedSearchQuery,
-    setRequestedSearchQuery
+    setRequestedSearchQuery,
+    setRequestedDetailItem
   } = useDemo();
 
   const [tableMenuOpen, setTableMenuOpen] = useState(false);
   const [toolsMenuOpen, setToolsMenuOpen] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(Boolean(requestedSearchQuery));
+  const [suggestionsOpen, setSuggestionsOpen] = useState(false);
+  const [highlightedSuggestionIdx, setHighlightedSuggestionIdx] = useState(-1);
   const [, setTick] = useState(0);
   const tableMenuRef = useRef<HTMLDivElement>(null);
   const toolsMenuRef = useRef<HTMLDivElement>(null);
   const accountMenuRef = useRef<HTMLDivElement>(null);
+  const desktopSearchWrapperRef = useRef<HTMLDivElement>(null);
+  const mobileSearchWrapperRef = useRef<HTMLDivElement>(null);
   const desktopSearchInputRef = useRef<HTMLInputElement>(null);
   const mobileSearchInputRef = useRef<HTMLInputElement>(null);
   const hasScrolledForSearchRef = useRef(false);
+
+  const { suggestions: searchSuggestions, totalMatches: totalSearchMatches } = useMemo(
+    () => getFoodSearchSuggestions(menuItems, requestedSearchQuery || '', 6),
+    [menuItems, requestedSearchQuery]
+  );
+  const hasViewAllSuggestionOption = Boolean(
+    (requestedSearchQuery || '').trim() && totalSearchMatches > searchSuggestions.length
+  );
+  const totalSelectableSuggestions =
+    searchSuggestions.length + (hasViewAllSuggestionOption ? 1 : 0);
 
   useEffect(() => {
     const interval = setInterval(() => setTick((t) => t + 1), 1000);
@@ -82,32 +100,111 @@ export const DemoHeader: React.FC = () => {
 
   const handleCloseSearch = () => {
     setRequestedSearchQuery(null);
+    setSuggestionsOpen(false);
+    setHighlightedSuggestionIdx(-1);
     setSearchOpen(false);
+  };
+
+  const scrollToMenuSection = () => {
+    window.setTimeout(() => {
+      const isMobile = window.innerWidth < 768;
+      const target = document.getElementById(
+        isMobile ? 'home-menu-mobile' : 'home-menu-desktop'
+      );
+      target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
   };
 
   const handleHeaderSearchChange = (value: string) => {
     setRequestedSearchQuery(value ? value : null);
+    setSuggestionsOpen(true);
+    setHighlightedSuggestionIdx(-1);
     if (value.trim()) {
       if (activeWorkspace !== 'landing') {
         setActiveWorkspace('landing');
       }
       if (!hasScrolledForSearchRef.current) {
         hasScrolledForSearchRef.current = true;
-        window.setTimeout(() => {
-          const isMobile = window.innerWidth < 768;
-          const target = document.getElementById(
-            isMobile ? 'home-menu-mobile' : 'home-menu-desktop'
-          );
-          target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-        }, 60);
+        scrollToMenuSection();
       }
     } else {
       hasScrolledForSearchRef.current = false;
     }
   };
 
+  const handleSelectSuggestion = (item: MenuItem) => {
+    setSuggestionsOpen(false);
+    setHighlightedSuggestionIdx(-1);
+    desktopSearchInputRef.current?.blur();
+    mobileSearchInputRef.current?.blur();
+    if (activeWorkspace !== 'landing') {
+      setActiveWorkspace('landing');
+    }
+    setRequestedDetailItem(item);
+  };
+
+  const handleViewAllSearchResults = () => {
+    setSuggestionsOpen(false);
+    setHighlightedSuggestionIdx(-1);
+    desktopSearchInputRef.current?.blur();
+    mobileSearchInputRef.current?.blur();
+    if (activeWorkspace !== 'landing') {
+      setActiveWorkspace('landing');
+    }
+    scrollToMenuSection();
+  };
+
+  const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      if (!suggestionsOpen) {
+        setSuggestionsOpen(true);
+        if (totalSelectableSuggestions > 0) {
+          setHighlightedSuggestionIdx(0);
+        }
+        return;
+      }
+      if (totalSelectableSuggestions > 0) {
+        setHighlightedSuggestionIdx((prev) => (prev + 1) % totalSelectableSuggestions);
+      }
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (!suggestionsOpen) {
+        setSuggestionsOpen(true);
+        if (totalSelectableSuggestions > 0) {
+          setHighlightedSuggestionIdx(totalSelectableSuggestions - 1);
+        }
+        return;
+      }
+      if (totalSelectableSuggestions > 0) {
+        setHighlightedSuggestionIdx((prev) =>
+          prev <= 0 ? totalSelectableSuggestions - 1 : prev - 1
+        );
+      }
+    } else if (e.key === 'Enter') {
+      if (suggestionsOpen && highlightedSuggestionIdx >= 0) {
+        e.preventDefault();
+        if (highlightedSuggestionIdx < searchSuggestions.length) {
+          handleSelectSuggestion(searchSuggestions[highlightedSuggestionIdx]);
+        } else if (hasViewAllSuggestionOption) {
+          handleViewAllSearchResults();
+        }
+      } else if ((requestedSearchQuery || '').trim()) {
+        e.preventDefault();
+        handleViewAllSearchResults();
+      }
+    } else if (e.key === 'Escape') {
+      if (suggestionsOpen) {
+        e.preventDefault();
+        e.stopPropagation();
+        setSuggestionsOpen(false);
+        setHighlightedSuggestionIdx(-1);
+      }
+    }
+  };
+
   useEffect(() => {
-    if (!tableMenuOpen && !toolsMenuOpen && !accountMenuOpen && !searchOpen) return;
+    if (!tableMenuOpen && !toolsMenuOpen && !accountMenuOpen && !searchOpen && !suggestionsOpen) return;
     const handleClick = (e: MouseEvent) => {
       if (tableMenuRef.current && !tableMenuRef.current.contains(e.target as Node)) {
         setTableMenuOpen(false);
@@ -118,13 +215,22 @@ export const DemoHeader: React.FC = () => {
       if (accountMenuRef.current && !accountMenuRef.current.contains(e.target as Node)) {
         setAccountMenuOpen(false);
       }
+      const inDesktopSearch = desktopSearchWrapperRef.current?.contains(e.target as Node);
+      const inMobileSearch = mobileSearchWrapperRef.current?.contains(e.target as Node);
+      if (!inDesktopSearch && !inMobileSearch) {
+        setSuggestionsOpen(false);
+        setHighlightedSuggestionIdx(-1);
+      }
     };
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setTableMenuOpen(false);
         setToolsMenuOpen(false);
         setAccountMenuOpen(false);
-        if (searchOpen) {
+        if (suggestionsOpen) {
+          setSuggestionsOpen(false);
+          setHighlightedSuggestionIdx(-1);
+        } else if (searchOpen) {
           setRequestedSearchQuery(null);
           setSearchOpen(false);
         }
@@ -136,7 +242,7 @@ export const DemoHeader: React.FC = () => {
       document.removeEventListener('mousedown', handleClick);
       document.removeEventListener('keydown', handleKey);
     };
-  }, [tableMenuOpen, toolsMenuOpen, accountMenuOpen, searchOpen, setRequestedSearchQuery]);
+  }, [tableMenuOpen, toolsMenuOpen, accountMenuOpen, searchOpen, suggestionsOpen, setRequestedSearchQuery]);
 
   const isSimplifiedLandingHeader = activeWorkspace === 'landing';
   const isOperationsUser = Boolean(
@@ -436,46 +542,81 @@ export const DemoHeader: React.FC = () => {
               </button>
 
               {/* Tablet & Desktop Expandable Search (>= 640px) */}
-              <div
-                className={`hidden sm:flex items-center h-[38px] overflow-hidden rounded-xl border transition-all duration-200 ease-out ${
-                  searchOpen
-                    ? 'w-56 md:w-64 lg:w-72 bg-white/[0.1] border-[#B69A63]/60 px-2.5 gap-2'
-                    : 'w-[38px] bg-white/[0.07] hover:bg-white/[0.14] border-white/15 justify-center'
-                }`}
-              >
-                <button
-                  type="button"
-                  onClick={() => (searchOpen ? desktopSearchInputRef.current?.focus() : setSearchOpen(true))}
-                  aria-expanded={searchOpen}
-                  aria-label="Search menu"
-                  className="shrink-0 p-1.5 text-[#F7F4EE] flex items-center justify-center"
+              <div ref={desktopSearchWrapperRef} className="relative hidden sm:block">
+                <div
+                  className={`flex items-center h-[38px] overflow-hidden rounded-xl border transition-all duration-200 ease-out ${
+                    searchOpen
+                      ? 'w-56 md:w-64 lg:w-72 bg-white/[0.1] border-[#B69A63]/60 px-2.5 gap-2'
+                      : 'w-[38px] bg-white/[0.07] hover:bg-white/[0.14] border-white/15 justify-center'
+                  }`}
                 >
-                  <Search className="w-4 h-4 text-[#B69A63]" />
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (searchOpen) {
+                        desktopSearchInputRef.current?.focus();
+                        setSuggestionsOpen(true);
+                      } else {
+                        setSearchOpen(true);
+                        setSuggestionsOpen(true);
+                      }
+                    }}
+                    aria-expanded={searchOpen}
+                    aria-label="Search menu"
+                    className="shrink-0 p-1.5 text-[#F7F4EE] flex items-center justify-center"
+                  >
+                    <Search className="w-4 h-4 text-[#B69A63]" />
+                  </button>
 
-                {searchOpen && (
-                  <>
-                    <input
-                      ref={desktopSearchInputRef}
-                      type="text"
-                      inputMode="search"
-                      enterKeyHint="search"
-                      value={requestedSearchQuery || ''}
-                      onChange={(e) => handleHeaderSearchChange(e.target.value)}
-                      placeholder="Search dishes..."
-                      aria-label="Search Kerala dishes"
-                      className="w-full min-w-0 bg-transparent text-[13px] md:text-[14px] text-[#F7F4EE] placeholder:text-[#A9A39A] focus:outline-none"
-                    />
-                    <button
-                      type="button"
-                      onClick={handleCloseSearch}
-                      aria-label="Clear and close search"
-                      className="shrink-0 p-1 rounded-lg text-[#D6D0C4] hover:text-[#F7F4EE] hover:bg-white/10 transition-colors"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </>
-                )}
+                  {searchOpen && (
+                    <>
+                      <input
+                        ref={desktopSearchInputRef}
+                        type="text"
+                        role="combobox"
+                        aria-autocomplete="list"
+                        aria-expanded={suggestionsOpen}
+                        aria-controls="desktop-search-suggestions"
+                        aria-activedescendant={
+                          suggestionsOpen && highlightedSuggestionIdx >= 0
+                            ? `desktop-search-suggestions-option-${highlightedSuggestionIdx}`
+                            : undefined
+                        }
+                        inputMode="search"
+                        enterKeyHint="search"
+                        value={requestedSearchQuery || ''}
+                        onFocus={() => setSuggestionsOpen(true)}
+                        onClick={() => setSuggestionsOpen(true)}
+                        onKeyDown={handleSearchKeyDown}
+                        onChange={(e) => handleHeaderSearchChange(e.target.value)}
+                        placeholder="Search dishes..."
+                        aria-label="Search Kerala dishes"
+                        className="w-full min-w-0 bg-transparent text-[13px] md:text-[14px] text-[#F7F4EE] placeholder:text-[#A9A39A] focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleCloseSearch}
+                        aria-label="Clear and close search"
+                        className="shrink-0 p-1 rounded-lg text-[#D6D0C4] hover:text-[#F7F4EE] hover:bg-white/10 transition-colors"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </>
+                  )}
+                </div>
+
+                <SearchSuggestionsDropdown
+                  id="desktop-search-suggestions"
+                  variant="desktop"
+                  isOpen={searchOpen && suggestionsOpen}
+                  query={requestedSearchQuery || ''}
+                  suggestions={searchSuggestions}
+                  totalMatches={totalSearchMatches}
+                  highlightedIndex={highlightedSuggestionIdx}
+                  onHighlightIndex={setHighlightedSuggestionIdx}
+                  onSelectSuggestion={handleSelectSuggestion}
+                  onViewAllResults={handleViewAllSearchResults}
+                />
               </div>
 
               {!isOperationsUser && (
@@ -660,40 +801,72 @@ export const DemoHeader: React.FC = () => {
 
           {/* Mobile Expandable Search Row (< 640px) */}
           <div
-            className={`sm:hidden overflow-hidden transition-all duration-200 ease-out ${
-              searchOpen ? 'max-h-20 opacity-100 pb-3' : 'max-h-0 opacity-0 pointer-events-none'
+            className={`sm:hidden transition-all duration-200 ease-out ${
+              searchOpen
+                ? 'max-h-24 opacity-100 pb-3 overflow-visible'
+                : 'max-h-0 opacity-0 pointer-events-none overflow-hidden'
             }`}
           >
-            <div className="flex items-center gap-2 bg-white/[0.09] border border-[#B69A63]/50 rounded-xl px-3 py-2">
-              <Search className="w-4 h-4 text-[#B69A63] shrink-0" />
-              <input
-                ref={mobileSearchInputRef}
-                type="text"
-                inputMode="search"
-                enterKeyHint="search"
-                value={requestedSearchQuery || ''}
-                onChange={(e) => handleHeaderSearchChange(e.target.value)}
-                placeholder="Search biryani, appam, sadya..."
-                aria-label="Search Kerala dishes"
-                className="w-full min-w-0 bg-transparent text-[14px] text-[#F7F4EE] placeholder:text-[#A9A39A] focus:outline-none"
-              />
-              {requestedSearchQuery && (
+            <div ref={mobileSearchWrapperRef} className="relative">
+              <div className="flex items-center gap-2 bg-white/[0.09] border border-[#B69A63]/50 rounded-xl px-3 py-2">
+                <Search className="w-4 h-4 text-[#B69A63] shrink-0" />
+                <input
+                  ref={mobileSearchInputRef}
+                  type="text"
+                  role="combobox"
+                  aria-autocomplete="list"
+                  aria-expanded={suggestionsOpen}
+                  aria-controls="mobile-search-suggestions"
+                  aria-activedescendant={
+                    suggestionsOpen && highlightedSuggestionIdx >= 0
+                      ? `mobile-search-suggestions-option-${highlightedSuggestionIdx}`
+                      : undefined
+                  }
+                  inputMode="search"
+                  enterKeyHint="search"
+                  value={requestedSearchQuery || ''}
+                  onFocus={() => setSuggestionsOpen(true)}
+                  onClick={() => setSuggestionsOpen(true)}
+                  onKeyDown={handleSearchKeyDown}
+                  onChange={(e) => handleHeaderSearchChange(e.target.value)}
+                  placeholder="Search biryani, appam, sadya..."
+                  aria-label="Search Kerala dishes"
+                  className="w-full min-w-0 bg-transparent text-[14px] text-[#F7F4EE] placeholder:text-[#A9A39A] focus:outline-none"
+                />
+                {requestedSearchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      handleHeaderSearchChange('');
+                      mobileSearchInputRef.current?.focus();
+                    }}
+                    className="text-[12px] font-semibold text-[#B69A63] shrink-0 px-1"
+                  >
+                    Clear
+                  </button>
+                )}
                 <button
                   type="button"
-                  onClick={() => handleHeaderSearchChange('')}
-                  className="text-[12px] font-semibold text-[#B69A63] shrink-0 px-1"
+                  onClick={handleCloseSearch}
+                  aria-label="Close search"
+                  className="p-1 rounded-lg text-[#D6D0C4] hover:text-[#F7F4EE] shrink-0"
                 >
-                  Clear
+                  <X className="w-4 h-4" />
                 </button>
-              )}
-              <button
-                type="button"
-                onClick={handleCloseSearch}
-                aria-label="Close search"
-                className="p-1 rounded-lg text-[#D6D0C4] hover:text-[#F7F4EE] shrink-0"
-              >
-                <X className="w-4 h-4" />
-              </button>
+              </div>
+
+              <SearchSuggestionsDropdown
+                id="mobile-search-suggestions"
+                variant="mobile"
+                isOpen={searchOpen && suggestionsOpen}
+                query={requestedSearchQuery || ''}
+                suggestions={searchSuggestions}
+                totalMatches={totalSearchMatches}
+                highlightedIndex={highlightedSuggestionIdx}
+                onHighlightIndex={setHighlightedSuggestionIdx}
+                onSelectSuggestion={handleSelectSuggestion}
+                onViewAllResults={handleViewAllSearchResults}
+              />
             </div>
           </div>
         </div>

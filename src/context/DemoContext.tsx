@@ -133,6 +133,8 @@ interface DemoContextType {
   setRequestedCollection: (colId: string | null) => void;
   requestedSearchQuery: string | null;
   setRequestedSearchQuery: (q: string | null) => void;
+  requestedDetailItem: MenuItem | null;
+  setRequestedDetailItem: (item: MenuItem | null) => void;
   requestedDietary: 'all' | 'veg' | 'non-veg' | 'bestseller' | 'special' | null;
   setRequestedDietary: (d: 'all' | 'veg' | 'non-veg' | 'bestseller' | 'special' | null) => void;
   openMenuWithCategory: (cat: string) => void;
@@ -623,6 +625,7 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [requestedMenuCategory, setRequestedMenuCategory] = useState<string | null>(null);
   const [requestedCollection, setRequestedCollection] = useState<string | null>(null);
   const [requestedSearchQuery, setRequestedSearchQuery] = useState<string | null>(null);
+  const [requestedDetailItem, setRequestedDetailItem] = useState<MenuItem | null>(null);
   const [requestedDietary, setRequestedDietary] = useState<
     'all' | 'veg' | 'non-veg' | 'bestseller' | 'special' | null
   >(null);
@@ -3020,6 +3023,8 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setRequestedCollection,
         requestedSearchQuery,
         setRequestedSearchQuery,
+        requestedDetailItem,
+        setRequestedDetailItem,
         requestedDietary,
         setRequestedDietary,
         openMenuWithCategory,

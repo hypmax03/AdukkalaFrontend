@@ -167,3 +167,103 @@ export function filterMenuItems(
     return true;
   });
 }
+
+export interface FoodSearchSuggestionsResult {
+  suggestions: MenuItem[];
+  totalMatches: number;
+  query: string;
+}
+
+const escapeRegExp = (value: string): string => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Ranks and returns live food search suggestions from the live menu catalog.
+ * Matches against food name, Malayalam name, category, description, region, and tags.
+ */
+export function getFoodSearchSuggestions(
+  menuItems: MenuItem[],
+  rawQuery: string,
+  limit = 6
+): FoodSearchSuggestionsResult {
+  const query = rawQuery.trim().replace(/\s+/g, ' ').toLowerCase();
+
+  if (!query) {
+    const popular = [...menuItems]
+      .filter((item) => item.isAvailable)
+      .sort((a, b) => {
+        const aScore = (a.isBestseller ? 4 : 0) + (a.isChefSpecial ? 2 : 0) + (a.isTodaySpecial ? 1 : 0);
+        const bScore = (b.isBestseller ? 4 : 0) + (b.isChefSpecial ? 2 : 0) + (b.isTodaySpecial ? 1 : 0);
+        if (bScore !== aScore) return bScore - aScore;
+        return (b.averageRating || 0) - (a.averageRating || 0) || a.name.localeCompare(b.name);
+      })
+      .slice(0, limit);
+
+    return {
+      suggestions: popular,
+      totalMatches: 0,
+      query: ''
+    };
+  }
+
+  const wordBoundaryRegex = new RegExp(`(?:^|\\s)${escapeRegExp(query)}`, 'i');
+  const scored: Array<{ item: MenuItem; score: number }> = [];
+
+  for (const item of menuItems) {
+    const name = item.name.toLowerCase();
+    const malayalamName = (item.malayalamName || '').toLowerCase();
+    const category = item.category.toLowerCase();
+    const description = item.description.toLowerCase();
+    const region = (item.region || '').toLowerCase();
+    const tags = (item.tags || []).map((t) => t.toLowerCase());
+
+    let score = 0;
+
+    if (name === query) {
+      score += 200;
+    } else if (name.startsWith(query)) {
+      score += 120;
+    } else if (wordBoundaryRegex.test(item.name)) {
+      score += 90;
+    } else if (name.includes(query)) {
+      score += 60;
+    }
+
+    if (malayalamName && malayalamName.includes(query)) {
+      score += 45;
+    }
+
+    if (category.startsWith(query)) {
+      score += 35;
+    } else if (category.includes(query)) {
+      score += 25;
+    }
+
+    if (description.includes(query)) {
+      score += 12;
+    }
+
+    if ((region && region.includes(query)) || tags.some((tag) => tag.includes(query))) {
+      score += 8;
+    }
+
+    if (score > 0) {
+      const availabilityBoost = item.isAvailable ? 1000 : 0;
+      const featuredBoost = (item.isBestseller ? 3 : 0) + (item.isChefSpecial ? 2 : 0);
+      scored.push({
+        item,
+        score: availabilityBoost + score + featuredBoost
+      });
+    }
+  }
+
+  scored.sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score;
+    return (b.item.averageRating || 0) - (a.item.averageRating || 0) || a.item.name.localeCompare(b.item.name);
+  });
+
+  return {
+    suggestions: scored.slice(0, limit).map((entry) => entry.item),
+    totalMatches: scored.length,
+    query
+  };
+}

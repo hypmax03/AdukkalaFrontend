@@ -93,6 +93,8 @@ export const RestaurantStorefront: React.FC<RestaurantStorefrontProps> = ({
     setRequestedCollection,
     requestedSearchQuery,
     setRequestedSearchQuery,
+    requestedDetailItem,
+    setRequestedDetailItem,
     requestedDietary,
     setRequestedDietary
   } = useDemo();
@@ -108,6 +110,7 @@ export const RestaurantStorefront: React.FC<RestaurantStorefrontProps> = ({
   const [batchSize, setBatchSize] = useState<number>(() => getResponsiveBatchSize());
   const [extraShownBySection, setExtraShownBySection] = useState<Record<string, number>>({});
   const [detailItem, setDetailItem] = useState<MenuItem | null>(null);
+  const activeDetailItem = detailItem ?? requestedDetailItem;
   const [ratingTarget, setRatingTarget] = useState<MenuItem | null>(null);
   const [orderModalOpen, setOrderModalOpen] = useState<boolean>(false);
   const [myOrdersModalOpen, setMyOrdersModalOpen] = useState<boolean>(false);
@@ -1857,14 +1860,20 @@ export const RestaurantStorefront: React.FC<RestaurantStorefrontProps> = ({
       )}
 
       <FoodDetailDialog
-        key={`detail-${detailItem?.id ?? 'closed'}`}
-        item={detailItem}
+        key={`detail-${activeDetailItem?.id ?? 'closed'}`}
+        item={activeDetailItem}
         allItems={menuItems}
-        userRated={detailItem ? myRatings[detailItem.id]?.rating : undefined}
+        userRated={activeDetailItem ? myRatings[activeDetailItem.id]?.rating : undefined}
         onRateItem={(dish) => setRatingTarget(dish)}
-        onClose={() => setDetailItem(null)}
+        onClose={() => {
+          setDetailItem(null);
+          setRequestedDetailItem(null);
+        }}
         onAddToCart={(item, qty, notes) => addToCart(item, qty, notes)}
-        onSelectRelated={(rel) => setDetailItem(rel)}
+        onSelectRelated={(rel) => {
+          setDetailItem(rel);
+          setRequestedDetailItem(null);
+        }}
       />
 
       <FoodRatingModal
