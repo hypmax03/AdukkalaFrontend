@@ -17,6 +17,8 @@ import {
   CheckCircle2
 } from 'lucide-react';
 
+const CUSTOMER_ORDER_VISIBILITY_MS = 24 * 60 * 60 * 1000;
+
 function statusBadgeClass(status: OrderStatus): string {
   switch (status) {
     case 'pending':
@@ -49,11 +51,14 @@ export const ProfilePage: React.FC = () => {
 
   const [phoneDraft, setPhoneDraft] = useState<string | null>(null);
   const [savingPhone, setSavingPhone] = useState(false);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const phoneInput = phoneDraft ?? (authUser?.phone || '');
 
   useEffect(() => {
     void refreshAuth();
     void refreshMyOrders();
+    const timer = window.setInterval(() => setNowMs(Date.now()), 60 * 1000);
+    return () => window.clearInterval(timer);
   }, [refreshAuth, refreshMyOrders]);
 
   if (!authUser) {
@@ -72,7 +77,9 @@ export const ProfilePage: React.FC = () => {
       })
     : 'Active Account';
 
-  const visibleMyOrders = myOrders.filter((o) => o.status !== 'CANCELLED');
+  const visibleMyOrders = myOrders.filter(
+    (o) => o.status !== 'CANCELLED' && nowMs - o.createdAt < CUSTOMER_ORDER_VISIBILITY_MS
+  );
 
   const handleSavePhone = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -194,7 +201,7 @@ export const ProfilePage: React.FC = () => {
                   <div>
                     <div className="type-eyebrow text-[#596B45]">Customer History</div>
                     <h2 className="type-card text-[#20201E] mt-1">
-                      My Orders ({myOrders.length})
+                      My Orders ({visibleMyOrders.length})
                     </h2>
                   </div>
                   <button
@@ -217,7 +224,7 @@ export const ProfilePage: React.FC = () => {
                         No account orders yet
                       </p>
                       <p className="text-[14px] text-[#77736D]">
-                        Orders placed while signed in appear here automatically with live status updates.
+                        Orders placed while signed in appear here for 24 hours with live status updates.
                       </p>
                     </div>
                     <button
@@ -296,7 +303,7 @@ export const ProfilePage: React.FC = () => {
                     {authUser.name} · {authUser.role.toUpperCase()}
                   </h2>
                   <p className="text-[14px] text-[#77736D] mt-1">
-                    Use the top navigation bar&apos;s <strong>Dashboard</strong> item to open your operational tools. Manage your verified mobile number for OTP sign-in below.
+                    Use the top navigation bar&apos;s <strong>Dashboard</strong> item to open your operational tools and keep your contact mobile number up to date below.
                   </p>
                 </div>
 
@@ -306,7 +313,7 @@ export const ProfilePage: React.FC = () => {
                       htmlFor="profile-phone-input"
                       className="block text-[13px] font-semibold text-[#20201E] mb-1.5"
                     >
-                      Mobile Number (for Mobile + OTP Sign-In)
+                      Contact Mobile Number
                     </label>
                     <div className="flex flex-col sm:flex-row gap-3">
                       <input

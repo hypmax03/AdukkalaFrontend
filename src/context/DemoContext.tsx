@@ -545,6 +545,12 @@ function loadDraftState() {
   }
 }
 
+const CUSTOMER_ORDER_VISIBILITY_MS = 24 * 60 * 60 * 1000;
+
+function isOrderWithinCustomerWindow(order: Order, serverNowMs: number): boolean {
+  return serverNowMs - order.createdAt < CUSTOMER_ORDER_VISIBILITY_MS;
+}
+
 export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const initialRoute = parseLocationRoute();
   const savedDraft = loadDraftState();
@@ -876,8 +882,13 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
       try {
         const data = await apiRequest<{ orders: Order[] }>('/api/orders/my', { signal });
-        const list = (data.orders || []).filter((o) => o.status !== 'CANCELLED');
-        syncServerClockFromOrders(list);
+        const rawList = (data.orders || []).filter((o) => o.status !== 'CANCELLED');
+        syncServerClockFromOrders(rawList);
+        const isOps = ['admin', 'manager', 'staff'].includes(activeUser.role);
+        const serverNowMs = Date.now() + serverClockOffsetRef.current;
+        const list = isOps
+          ? rawList
+          : rawList.filter((o) => isOrderWithinCustomerWindow(o, serverNowMs));
         setMyOrders(list);
       } catch (err) {
         if (err instanceof ApiError && err.isAborted) return;
@@ -912,9 +923,10 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
             `/api/orders/table/${encodeURIComponent(activeTable)}`,
             { signal: controller.signal }
           );
-          const list = (data.orders || []).filter((o) => o.status !== 'CANCELLED');
-          syncServerClockFromOrders(list);
-          setOrders(list);
+          const rawList = (data.orders || []).filter((o) => o.status !== 'CANCELLED');
+          syncServerClockFromOrders(rawList);
+          const serverNowMs = Date.now() + serverClockOffsetRef.current;
+          setOrders(rawList.filter((o) => isOrderWithinCustomerWindow(o, serverNowMs)));
         } else {
           setOrders([]);
         }
@@ -1076,6 +1088,52 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
     },
     [showToast]
   );
+
+  useEffect(() => {
+    const isOps = Boolean(authUser && ['admin', 'manager', 'staff'].includes(authUser.role));
+    if (isOps) return;
+
+    const tracked = [...myOrders, ...orders];
+    if (tracked.length === 0) return;
+
+    const pruneExpiredCustomerOrders = () => {
+      const serverNowMs = Date.now() + serverClockOffsetRef.current;
+      setMyOrders((prev) => {
+        const next = prev.filter((o) => isOrderWithinCustomerWindow(o, serverNowMs));
+        return next.length === prev.length ? prev : next;
+      });
+      setOrders((prev) => {
+        const next = prev.filter((o) => isOrderWithinCustomerWindow(o, serverNowMs));
+        return next.length === prev.length ? prev : next;
+      });
+      setActiveOrderId((prevId) => {
+        if (!prevId) return null;
+        const match = tracked.find((o) => o.id === prevId);
+        return match && !isOrderWithinCustomerWindow(match, serverNowMs) ? null : prevId;
+      });
+    };
+
+    const serverNowMs = Date.now() + serverClockOffsetRef.current;
+    const earliestExpiry = tracked.reduce((minExp, o) => {
+      const exp = o.createdAt + CUSTOMER_ORDER_VISIBILITY_MS;
+      return exp < minExp ? exp : minExp;
+    }, Infinity);
+
+    if (!Number.isFinite(earliestExpiry)) return;
+    const delayMs = Math.max(0, Math.min(earliestExpiry - serverNowMs, 2147483647));
+    const timer = window.setTimeout(pruneExpiredCustomerOrders, delayMs);
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        pruneExpiredCustomerOrders();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [authUser, myOrders, orders]);
 
   const loadPosStatus = useCallback(async () => {
     try {
@@ -1344,7 +1402,8 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return;
       }
 
-      if (incoming.status !== 'CANCELLED') {
+      const serverNowMs = Date.now() + serverClockOffsetRef.current;
+      if (incoming.status !== 'CANCELLED' && isOrderWithinCustomerWindow(incoming, serverNowMs)) {
         setOrders((prev) => {
           const relevant =
             incoming.tableNumber === currentTableRef.current ||

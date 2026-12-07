@@ -34,6 +34,10 @@ import {
   ArrowRight
 } from 'lucide-react';
 
+const CUSTOMER_ORDER_VISIBILITY_MS = 24 * 60 * 60 * 1000;
+const isOrderVisibleToCustomer = (order: Order, nowMs: number) =>
+  order.status !== 'CANCELLED' && nowMs - order.createdAt < CUSTOMER_ORDER_VISIBILITY_MS;
+
 export const OrderTracking: React.FC = () => {
   const {
     currentTable,
@@ -75,15 +79,22 @@ export const OrderTracking: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'track' | 'history' | 'profile'>('track');
   const [historyFilter, setHistoryFilter] = useState<'all' | 'active' | 'served' | 'rejected'>('all');
 
+  const [nowTickMs, setNowTickMs] = useState<number>(() => Date.now());
+
+  useEffect(() => {
+    const t = window.setInterval(() => setNowTickMs(Date.now()), 60 * 1000);
+    return () => window.clearInterval(t);
+  }, []);
+
   const currentTableOrders = orders.filter(
-    (o) => o.tableNumber === currentTable && o.status !== 'CANCELLED'
+    (o) => o.tableNumber === currentTable && isOrderVisibleToCustomer(o, nowTickMs)
   );
   const allVisibleOrders = (authUser?.role === 'customer'
     ? Array.from(
         new Map([...myOrders, ...orders].map((o) => [o.id, o])).values()
       ).sort((a, b) => b.createdAt - a.createdAt)
     : orders
-  ).filter((o) => o.status !== 'CANCELLED');
+  ).filter((o) => isOrderVisibleToCustomer(o, nowTickMs));
   const order: Order | undefined =
     allVisibleOrders.find((o) => o.id === activeOrderId) || currentTableOrders[0] || allVisibleOrders[0];
 
