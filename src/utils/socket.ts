@@ -104,7 +104,8 @@ export function getOrCreateSocket(): Socket {
   const url = resolveSocketServerUrl();
   socketSingleton = io(url || undefined, {
     withCredentials: true,
-    transports: ['websocket', 'polling'],
+    transports: ['polling', 'websocket'],
+    upgrade: true,
     autoConnect: false,
     reconnection: true,
     reconnectionAttempts: Infinity,
