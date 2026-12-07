@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useDemo } from '../../context/DemoContext';
 import type { Order, OrderStatus } from '../../types';
 import { ModalDialog } from '../common/ModalDialog';
+import { ThemedSelect } from '../common/ThemedSelect';
 import {
   formatPaymentMethodLabel,
   formatPaymentStatusLabel,
@@ -199,30 +200,30 @@ export const WaiterDashboard: React.FC = () => {
               {groupByTable ? 'Grouped by Table' : 'Group by Table'}
             </button>
 
-            <select
-              aria-label="Filter by table"
+            <ThemedSelect
+              ariaLabel="Filter by table"
               value={tableFilter}
-              onChange={(e) => setTableFilter(e.target.value)}
-              className="bg-[#F7F4EE] border border-[#E2DBD0] rounded-xl px-4 py-2.5 text-[15px] font-medium text-[#20201E]"
-            >
-              <option value="all">All Tables</option>
-              {tables.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.label}
-                </option>
-              ))}
-            </select>
+              onChange={setTableFilter}
+              menuMinWidth={180}
+              className="min-w-[148px]"
+              options={[
+                { value: 'all', label: 'All Tables' },
+                ...tables.map((t) => ({ value: t.id, label: t.label }))
+              ]}
+            />
 
-            <select
-              aria-label="Filter by payment status"
+            <ThemedSelect
+              ariaLabel="Filter by payment status"
               value={paymentFilter}
-              onChange={(e) => setPaymentFilter(e.target.value as 'all' | 'paid' | 'unpaid')}
-              className="bg-[#F7F4EE] border border-[#E2DBD0] rounded-xl px-4 py-2.5 text-[15px] font-medium text-[#20201E]"
-            >
-              <option value="all">All Bills</option>
-              <option value="paid">Paid Only</option>
-              <option value="unpaid">Unpaid Only</option>
-            </select>
+              onChange={(val) => setPaymentFilter(val as 'all' | 'paid' | 'unpaid')}
+              menuMinWidth={160}
+              className="min-w-[140px]"
+              options={[
+                { value: 'all', label: 'All Bills' },
+                { value: 'paid', label: 'Paid Only' },
+                { value: 'unpaid', label: 'Unpaid Only' }
+              ]}
+            />
           </div>
         </div>
 

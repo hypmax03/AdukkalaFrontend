@@ -2,6 +2,7 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { useDemo } from '../../context/DemoContext';
 import type { Order, MenuItem, OwnerTabType, UserRole, PaginatedOrdersResponse } from '../../types';
 import { ModalDialog } from '../common/ModalDialog';
+import { ThemedSelect } from '../common/ThemedSelect';
 import { BrandLogo } from '../common/BrandLogo';
 import { PaymentManager } from '../payments/PaymentManager';
 import { AnalyticsPanel } from './AnalyticsPanel';
@@ -1149,21 +1150,23 @@ export const OwnerDashboard: React.FC = () => {
                     )}
 
                     {!isCancelledRecord ? (
-                      <select
-                        aria-label={`Update status for order ${o.id}`}
+                      <ThemedSelect
+                        ariaLabel={`Update status for order ${o.id}`}
                         value={o.status}
-                        onChange={(e) =>
-                          updateOrderStatus(o.id, e.target.value as Order['status'])
-                        }
-                        className="px-3.5 py-2.5 rounded-xl bg-white border border-[#E2DBD0] text-[14px] font-medium text-[#20201E]"
-                      >
-                        <option value="pending">Pending</option>
-                        <option value="accepted">Accepted</option>
-                        <option value="preparing">Preparing</option>
-                        <option value="ready">Ready</option>
-                        <option value="served">Served</option>
-                        <option value="rejected">Rejected</option>
-                      </select>
+                        onChange={(val) => updateOrderStatus(o.id, val as Order['status'])}
+                        tone="white"
+                        size="sm"
+                        menuMinWidth={160}
+                        className="min-w-[138px]"
+                        options={[
+                          { value: 'pending', label: 'Pending' },
+                          { value: 'accepted', label: 'Accepted' },
+                          { value: 'preparing', label: 'Preparing' },
+                          { value: 'ready', label: 'Ready' },
+                          { value: 'served', label: 'Served' },
+                          { value: 'rejected', label: 'Rejected' }
+                        ]}
+                      />
                     ) : (
                       <span className="px-3.5 py-2 rounded-xl bg-rose-100 text-rose-800 text-[13px] font-semibold">
                         Audit Only (Closed)
@@ -1499,18 +1502,15 @@ export const OwnerDashboard: React.FC = () => {
               )}
 
               <div className="flex flex-col sm:flex-row gap-3 justify-between">
-                <select
-                  aria-label="Filter menu by category"
+                <ThemedSelect
+                  ariaLabel="Filter menu by category"
                   value={menuCategoryFilter}
-                  onChange={(e) => setMenuCategoryFilter(e.target.value)}
-                  className="px-4 py-3 bg-white border border-[#E2DBD0] rounded-xl text-[15px] font-medium text-[#20201E]"
-                >
-                  {menuCategories.map((c) => (
-                    <option key={c} value={c}>
-                      {c}
-                    </option>
-                  ))}
-                </select>
+                  onChange={setMenuCategoryFilter}
+                  tone="white"
+                  menuMinWidth={210}
+                  className="w-full sm:w-56"
+                  options={menuCategories.map((c) => ({ value: c, label: c }))}
+                />
 
                 <div className="relative">
                   <Search className="w-4 h-4 text-[#77736D] absolute left-4 top-1/2 -translate-y-1/2" />
@@ -2097,23 +2097,25 @@ export const OwnerDashboard: React.FC = () => {
                   aria-label="New user password"
                   className="md:col-span-2 px-4 py-3 bg-[#F7F4EE] border border-[#E2DBD0] rounded-xl"
                 />
-                <select
-                  aria-label="New user role"
+                <ThemedSelect
+                  ariaLabel="New user role"
                   value={newUserForm.role}
-                  onChange={(e) => {
+                  onChange={(val) => {
                     setCreateUserError(null);
-                    setNewUserForm({ ...newUserForm, role: e.target.value as 'customer' | 'staff' | 'manager' });
+                    setNewUserForm({ ...newUserForm, role: val as 'customer' | 'staff' | 'manager' });
                   }}
-                  className="md:col-span-1 px-3 py-3 bg-[#F7F4EE] border border-[#E2DBD0] rounded-xl font-medium"
-                >
-                  <option value="customer">Customer</option>
-                  <option value="staff">Staff</option>
-                  <option value="manager">Manager</option>
-                </select>
+                  menuMinWidth={160}
+                  className="md:col-span-2"
+                  options={[
+                    { value: 'customer', label: 'Customer' },
+                    { value: 'staff', label: 'Staff' },
+                    { value: 'manager', label: 'Manager' }
+                  ]}
+                />
                 <button
                   type="submit"
                   disabled={isCreatingUser}
-                  className="md:col-span-2 btn-editorial-primary disabled:opacity-50"
+                  className="md:col-span-1 btn-editorial-primary disabled:opacity-50"
                 >
                   {isCreatingUser ? 'Adding...' : 'Add User'}
                 </button>
@@ -2148,18 +2150,21 @@ export const OwnerDashboard: React.FC = () => {
 
                     {u.id !== authUser?.id && u.role !== 'admin' && (
                       <div className="flex flex-wrap items-center gap-2">
-                        <select
-                          aria-label={`Change role for ${u.name}`}
+                        <ThemedSelect
+                          ariaLabel={`Change role for ${u.name}`}
                           value={u.role}
-                          onChange={(e) =>
-                            void updateStaffUserRole(u.id, e.target.value as 'customer' | 'staff' | 'manager')
+                          onChange={(val) =>
+                            void updateStaffUserRole(u.id, val as 'customer' | 'staff' | 'manager')
                           }
-                          className="px-3 py-2 rounded-xl border border-[#E2DBD0] bg-[#F7F4EE] text-[13px] font-medium"
-                        >
-                          <option value="customer">Customer</option>
-                          <option value="staff">Staff</option>
-                          <option value="manager">Manager</option>
-                        </select>
+                          size="sm"
+                          menuMinWidth={150}
+                          className="min-w-[130px]"
+                          options={[
+                            { value: 'customer', label: 'Customer' },
+                            { value: 'staff', label: 'Staff' },
+                            { value: 'manager', label: 'Manager' }
+                          ]}
+                        />
                         <button
                           type="button"
                           onClick={() => void toggleStaffUserStatus(u.id)}
@@ -2536,20 +2541,15 @@ export const OwnerDashboard: React.FC = () => {
                 <label htmlFor="dish-category" className="block font-semibold text-[#20201E] mb-2">
                   Category
                 </label>
-                <select
+                <ThemedSelect
                   id="dish-category"
                   value={dishForm.category}
-                  onChange={(e) => setDishForm({ ...dishForm, category: e.target.value })}
-                  className="w-full px-4 py-3 bg-white border border-[#E2DBD0] rounded-xl"
-                >
-                  {menuCategories
+                  onChange={(val) => setDishForm({ ...dishForm, category: val })}
+                  tone="white"
+                  options={menuCategories
                     .filter((c) => c !== 'All')
-                    .map((c) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
-                    ))}
-                </select>
+                    .map((c) => ({ value: c, label: c }))}
+                />
               </div>
 
               <div>
@@ -2633,23 +2633,24 @@ export const OwnerDashboard: React.FC = () => {
                 <label htmlFor="dish-classification" className="block font-semibold text-[#20201E] mb-2">
                   Food Classification
                 </label>
-                <select
+                <ThemedSelect
                   id="dish-classification"
                   required
                   value={dishForm.classification || (dishForm.isVeg ? 'Veg' : 'Non-Veg')}
-                  onChange={(e) => {
-                    const cls = e.target.value as 'Veg' | 'Non-Veg';
+                  onChange={(val) => {
+                    const cls = val as 'Veg' | 'Non-Veg';
                     setDishForm({
                       ...dishForm,
                       classification: cls,
                       isVeg: cls === 'Veg'
                     });
                   }}
-                  className="w-full px-4 py-3 bg-white border border-[#E2DBD0] rounded-xl font-medium text-[#20201E] focus:border-[#596B45] focus:outline-none"
-                >
-                  <option value="Veg">Veg</option>
-                  <option value="Non-Veg">Non-Veg</option>
-                </select>
+                  tone="white"
+                  options={[
+                    { value: 'Veg', label: 'Veg', hint: 'Plant-based dish' },
+                    { value: 'Non-Veg', label: 'Non-Veg', hint: 'Meat, poultry, or seafood' }
+                  ]}
+                />
               </div>
 
               <div className="grid grid-cols-3 gap-2.5 items-end">

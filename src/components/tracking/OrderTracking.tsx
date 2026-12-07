@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useDemo } from '../../context/DemoContext';
 import type { Order, MenuItem } from '../../types';
 import { ModalDialog } from '../common/ModalDialog';
+import { ThemedSelect } from '../common/ThemedSelect';
 import { BrandLogo } from '../common/BrandLogo';
 import { PaymentMethodSelector } from '../menu/PaymentMethodSelector';
 import { formatTableLabel } from '../../utils/tableDisplay';
@@ -543,21 +544,25 @@ export const OrderTracking: React.FC = () => {
                     >
                       Table:
                     </label>
-                    <select
+                    <ThemedSelect
                       id="tab-checkout-table"
                       value={currentTable}
-                      onChange={(e) => setCurrentTable(e.target.value)}
-                      className="px-3.5 py-2 bg-[#F7F4EE] border border-[#E2DBD0] rounded-xl text-[14px] font-mono font-semibold text-[#20201E] focus:border-[#596B45] focus:outline-none"
-                    >
-                      <option value="">Select Table...</option>
-                      {tables
-                        .filter((t) => t.isActive)
-                        .map((t) => (
-                          <option key={t.id} value={t.id}>
-                            {formatTableLabel(t.id)} · {t.section}
-                          </option>
-                        ))}
-                    </select>
+                      onChange={setCurrentTable}
+                      placeholder="Select Table..."
+                      size="sm"
+                      menuMinWidth={220}
+                      triggerClassName="font-mono font-semibold"
+                      className="min-w-[180px]"
+                      options={[
+                        { value: '', label: 'Select Table...' },
+                        ...tables
+                          .filter((t) => t.isActive)
+                          .map((t) => ({
+                            value: t.id,
+                            label: `${formatTableLabel(t.id)} · ${t.section}`
+                          }))
+                      ]}
+                    />
                   </div>
                 </div>
 
@@ -858,18 +863,17 @@ export const OrderTracking: React.FC = () => {
                         >
                           Switch Table Order
                         </label>
-                        <select
+                        <ThemedSelect
                           id="track-order-select"
                           value={order.id}
-                          onChange={(e) => setActiveOrderId(e.target.value)}
-                          className="text-[15px] bg-[#F7F4EE] border border-[#E2DBD0] rounded-xl px-4 py-3 font-medium text-[#20201E]"
-                        >
-                          {allVisibleOrders.map((o) => (
-                            <option key={o.id} value={o.id}>
-                              #{o.id} · Table {o.tableNumber} ({o.status.toUpperCase()})
-                            </option>
-                          ))}
-                        </select>
+                          onChange={setActiveOrderId}
+                          menuMinWidth={260}
+                          className="min-w-[230px]"
+                          options={allVisibleOrders.map((o) => ({
+                            value: o.id,
+                            label: `#${o.id} · Table ${o.tableNumber} (${o.status.toUpperCase()})`
+                          }))}
+                        />
                       </div>
                     )}
                     <button
@@ -1500,41 +1504,41 @@ export const OrderTracking: React.FC = () => {
                         <label htmlFor="guest-diet" className="block font-semibold text-[#20201E] mb-2">
                           Dietary Preference
                         </label>
-                        <select
+                        <ThemedSelect
                           id="guest-diet"
                           value={profileForm.dietaryPreference}
-                          onChange={(e) =>
+                          onChange={(val) =>
                             setProfileForm({
                               ...profileForm,
-                              dietaryPreference: e.target.value as 'all' | 'veg' | 'non-veg'
+                              dietaryPreference: val as 'all' | 'veg' | 'non-veg'
                             })
                           }
-                          className="w-full px-4 py-3.5 bg-[#F7F4EE] border border-[#E2DBD0] rounded-xl focus:border-[#596B45] focus:outline-none"
-                        >
-                          <option value="all">No Restriction</option>
-                          <option value="veg">Pure Vegetarian</option>
-                          <option value="non-veg">Non-Veg &amp; Grills</option>
-                        </select>
+                          options={[
+                            { value: 'all', label: 'No Restriction' },
+                            { value: 'veg', label: 'Pure Vegetarian' },
+                            { value: 'non-veg', label: 'Non-Veg & Grills' }
+                          ]}
+                        />
                       </div>
 
                       <div>
                         <label htmlFor="guest-mode" className="block font-semibold text-[#20201E] mb-2">
                           Preferred Service
                         </label>
-                        <select
+                        <ThemedSelect
                           id="guest-mode"
                           value={profileForm.diningMode}
-                          onChange={(e) =>
+                          onChange={(val) =>
                             setProfileForm({
                               ...profileForm,
-                              diningMode: e.target.value as 'dine-in' | 'pickup'
+                              diningMode: val as 'dine-in' | 'pickup'
                             })
                           }
-                          className="w-full px-4 py-3.5 bg-[#F7F4EE] border border-[#E2DBD0] rounded-xl focus:border-[#596B45] focus:outline-none"
-                        >
-                          <option value="dine-in">Dine-In Table Service</option>
-                          <option value="pickup">Counter Self-Pickup</option>
-                        </select>
+                          options={[
+                            { value: 'dine-in', label: 'Dine-In Table Service' },
+                            { value: 'pickup', label: 'Counter Self-Pickup' }
+                          ]}
+                        />
                       </div>
                     </div>
 

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import type { CartItem, MenuItem, TableInfo, GuestProfile } from '../../types';
 import { formatTableLabel } from '../../utils/tableDisplay';
 import { ModalDialog } from '../common/ModalDialog';
+import { ThemedSelect } from '../common/ThemedSelect';
 import { BrandLogo } from '../common/BrandLogo';
 import {
   X,
@@ -189,21 +190,24 @@ export const CartCheckoutDialog: React.FC<CartCheckoutDialogProps> = ({
                 </div>
               </div>
 
-              <select
-                aria-label="Confirm dining table"
+              <ThemedSelect
+                ariaLabel="Confirm dining table"
                 value={currentTable}
-                onChange={(e) => onChangeTable(e.target.value)}
-                className="px-3.5 py-2 bg-[#F7F4EE] border border-[#E2DBD0] rounded-xl text-[14px] font-mono font-semibold text-[#20201E] focus:border-[#596B45] focus:outline-none"
-              >
-                <option value="">Select Table...</option>
-                {tables
-                  .filter((t) => t.isActive)
-                  .map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {formatTableLabel(t.id)} · {t.section}
-                    </option>
-                  ))}
-              </select>
+                onChange={onChangeTable}
+                placeholder="Select Table..."
+                menuMinWidth={240}
+                triggerClassName="font-mono font-semibold"
+                className="min-w-[190px]"
+                options={[
+                  { value: '', label: 'Select Table...' },
+                  ...tables
+                    .filter((t) => t.isActive)
+                    .map((t) => ({
+                      value: t.id,
+                      label: `${formatTableLabel(t.id)} · ${t.section}`
+                    }))
+                ]}
+              />
             </div>
 
             {cart.length === 0 ? (

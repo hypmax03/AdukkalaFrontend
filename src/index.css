@@ -478,3 +478,24 @@ dialog.editorial-dialog::backdrop {
   border: 0;
   white-space: nowrap;
 }
+
+input[type="date"] {
+  color-scheme: light;
+}
+
+@keyframes themedSelectOpen {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .themed-select-panel {
+    animation: themedSelectOpen 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}

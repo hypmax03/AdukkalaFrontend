@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useDemo } from '../../context/DemoContext';
 import type { DailySettlementRecord } from '../../types';
 import { ModalDialog } from '../common/ModalDialog';
+import { ThemedSelect } from '../common/ThemedSelect';
 import { FileText, Printer, Search, Lock, RefreshCw, X } from 'lucide-react';
 
 export const SettlementHistoryPanel: React.FC = () => {
@@ -120,16 +121,17 @@ export const SettlementHistoryPanel: React.FC = () => {
           <label htmlFor="stl-status" className="block font-semibold text-[#20201E] mb-1">
             Status
           </label>
-          <select
+          <ThemedSelect
             id="stl-status"
             value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)}
-            className="w-full px-3 py-2 rounded-xl bg-[#F7F4EE] border border-[#E2DBD0]"
-          >
-            <option value="all">All</option>
-            <option value="FINALIZED">Finalized</option>
-            <option value="LOCKED">Locked</option>
-          </select>
+            onChange={(next) => setStatusFilter(next as typeof statusFilter)}
+            size="sm"
+            options={[
+              { value: 'all', label: 'All' },
+              { value: 'FINALIZED', label: 'Finalized' },
+              { value: 'LOCKED', label: 'Locked' }
+            ]}
+          />
         </div>
         <div className="flex gap-2">
           <button type="submit" className="btn-editorial-primary flex-1 py-2 text-[13px]">

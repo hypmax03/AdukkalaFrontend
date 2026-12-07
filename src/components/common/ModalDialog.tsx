@@ -36,6 +36,10 @@ export const ModalDialog: React.FC<ModalDialogProps> = ({
   }, [open]);
 
   const isOutsideDialog = (e: React.PointerEvent<HTMLDialogElement>, dialog: HTMLDialogElement) => {
+    const target = e.target as HTMLElement | null;
+    if (target?.closest?.('[data-themed-select-panel="true"]')) {
+      return false;
+    }
     const rect = dialog.getBoundingClientRect();
     return (
       e.clientX < rect.left ||
