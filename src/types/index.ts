@@ -42,6 +42,9 @@ export interface AuthUser {
   email: string;
   phone?: string;
   role: UserRole;
+  authProvider?: 'local' | 'google' | 'both';
+  hasGoogleLinked?: boolean;
+  avatarUrl?: string;
   isActive?: boolean;
   createdAt?: string;
 }
@@ -143,6 +146,14 @@ export interface OrderHistoryEntry {
   action: string;
   actor: 'customer' | 'waiter' | 'system' | 'owner';
   note?: string;
+}
+
+export interface PaginatedOrdersResponse {
+  orders: Order[];
+  currentPage: number;
+  totalPages: number;
+  totalOrders: number;
+  limit: number;
 }
 
 export interface Order {

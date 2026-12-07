@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { useDemo } from '../../context/DemoContext';
-import type { Order, MenuItem, OwnerTabType, UserRole } from '../../types';
+import type { Order, MenuItem, OwnerTabType, UserRole, PaginatedOrdersResponse } from '../../types';
 import { ModalDialog } from '../common/ModalDialog';
 import { BrandLogo } from '../common/BrandLogo';
 import { PaymentManager } from '../payments/PaymentManager';
@@ -38,11 +38,33 @@ import {
   AlertCircle,
   Phone,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   History,
   FileText,
   Lock,
   Power
 } from 'lucide-react';
+
+function getPaginationPageItems(currentPage: number, totalPages: number): Array<number | 'ellipsis'> {
+  if (totalPages <= 7) {
+    return Array.from({ length: totalPages }, (_, idx) => idx + 1);
+  }
+  const pages = new Set<number>([1, totalPages, currentPage - 1, currentPage, currentPage + 1]);
+  const sorted = Array.from(pages)
+    .filter((p) => p >= 1 && p <= totalPages)
+    .sort((a, b) => a - b);
+
+  const items: Array<number | 'ellipsis'> = [];
+  for (let i = 0; i < sorted.length; i += 1) {
+    const num = sorted[i];
+    if (i > 0 && num - sorted[i - 1] > 1) {
+      items.push('ellipsis');
+    }
+    items.push(num);
+  }
+  return items;
+}
 
 const DEFAULT_NEW_DISH: Omit<MenuItem, 'id'> = {
   name: '',
@@ -77,6 +99,8 @@ export const OwnerDashboard: React.FC = () => {
     loadFoodReviews,
     deleteFoodReview,
     orders,
+    ordersRealtimeVersion,
+    fetchPaginatedOrders,
     menuItems,
     categories,
     addCategory,
@@ -127,12 +151,86 @@ export const OwnerDashboard: React.FC = () => {
   const [expandedGuestKey, setExpandedGuestKey] = useState<string | null>(null);
   const [isPosClosingOpen, setIsPosClosingOpen] = useState<boolean>(false);
   const [isReopeningPos, setIsReopeningPos] = useState<boolean>(false);
+  const [orderPaymentFilter, setOrderPaymentFilter] = useState<'all' | 'paid' | 'unpaid'>('all');
+  const [recentOrderSearch, setRecentOrderSearch] = useState<string>('');
+  const [debouncedRecentSearch, setDebouncedRecentSearch] = useState<string>('');
+  const [recentPage, setRecentPage] = useState<number>(1);
+  const [recentOrdersState, setRecentOrdersState] = useState<PaginatedOrdersResponse>({
+    orders: [],
+    currentPage: 1,
+    totalPages: 0,
+    totalOrders: 0,
+    limit: 10
+  });
+  const [recentOrdersLoading, setRecentOrdersLoading] = useState<boolean>(false);
+  const [expandedRecentOrderIds, setExpandedRecentOrderIds] = useState<string[]>([]);
 
   useEffect(() => {
     if (authUser && (authUser.role === 'admin' || authUser.role === 'manager')) {
       void loadPosDashboard();
     }
   }, [authUser, orders.length, loadPosDashboard]);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedRecentSearch(recentOrderSearch.trim());
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [recentOrderSearch]);
+
+  useEffect(() => {
+    if (
+      activeTab !== 'overview' ||
+      !authUser ||
+      !['admin', 'manager', 'staff'].includes(authUser.role)
+    ) {
+      return;
+    }
+
+    const controller = new AbortController();
+    let active = true;
+    setRecentOrdersLoading(true);
+
+    void fetchPaginatedOrders({
+      page: recentPage,
+      limit: 10,
+      payment: orderPaymentFilter,
+      search: debouncedRecentSearch,
+      signal: controller.signal
+    })
+      .then((res) => {
+        if (!active) return;
+        const deduped = Array.from(new Map((res.orders || []).map((o) => [o.id, o])).values());
+        setRecentOrdersState({
+          orders: deduped,
+          currentPage: res.currentPage || 1,
+          totalPages: res.totalPages || 0,
+          totalOrders: res.totalOrders || 0,
+          limit: res.limit || 10
+        });
+      })
+      .catch(() => {
+        // Ignore aborted or transient fetch failures cleanly
+      })
+      .finally(() => {
+        if (active) {
+          setRecentOrdersLoading(false);
+        }
+      });
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [
+    activeTab,
+    authUser,
+    recentPage,
+    orderPaymentFilter,
+    debouncedRecentSearch,
+    ordersRealtimeVersion,
+    fetchPaginatedOrders
+  ]);
 
   useEffect(() => {
     if (activeTab === 'users' && authUser?.role === 'admin') {
@@ -149,7 +247,6 @@ export const OwnerDashboard: React.FC = () => {
   const [reviewSearch, setReviewSearch] = useState<string>('');
   const [reviewStarFilter, setReviewStarFilter] = useState<'all' | '5' | '4' | '3' | 'low'>('all');
 
-  const [orderPaymentFilter, setOrderPaymentFilter] = useState<'all' | 'paid' | 'unpaid'>('all');
   const [menuSearch, setMenuSearch] = useState<string>('');
   const [menuCategoryFilter, setMenuCategoryFilter] = useState<string>('All');
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
@@ -189,9 +286,7 @@ export const OwnerDashboard: React.FC = () => {
   );
   const totalOrdersCount = activeNonCancelledOrders.length;
   const paidOrders = orders.filter((o) => isPaymentPaid(o.paymentStatus));
-  const unpaidOrders = activeNonCancelledOrders.filter((o) => !isPaymentPaid(o.paymentStatus));
   const totalCollectedRevenue = paidOrders.reduce((sum, o) => sum + o.total, 0);
-  const totalUnpaidRevenue = unpaidOrders.reduce((sum, o) => sum + o.total, 0);
   const activeTablesCount = tables.filter((t) =>
     orders.some(
       (o) =>
@@ -201,16 +296,6 @@ export const OwnerDashboard: React.FC = () => {
         o.status !== 'CANCELLED'
     )
   ).length;
-  const avgOrderValue =
-    totalOrdersCount > 0
-      ? activeNonCancelledOrders.reduce((sum, o) => sum + o.total, 0) / totalOrdersCount
-      : 0;
-
-  const filteredOrders = orders.filter((o) => {
-    if (orderPaymentFilter === 'paid' && !isPaymentPaid(o.paymentStatus)) return false;
-    if (orderPaymentFilter === 'unpaid' && isPaymentPaid(o.paymentStatus)) return false;
-    return true;
-  });
 
   const menuCategories = useMemo(
     () => [
@@ -647,96 +732,281 @@ export const OwnerDashboard: React.FC = () => {
               )}
 
               <div className="bg-white rounded-2xl border border-[#E2DBD0] overflow-hidden">
-                <div className="p-6 sm:p-8 border-b border-[#E2DBD0] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="p-6 sm:p-8 border-b border-[#E2DBD0] flex flex-col lg:flex-row lg:items-center justify-between gap-4">
                   <div className="space-y-1">
                     <h2 className="type-card text-[#20201E]">Recent Guest Orders</h2>
                     <p className="text-[15px] text-[#77736D]">
-                      Live table tickets and settlement status.
+                      Live table tickets and settlement status. Tap any row to expand details.
                     </p>
                   </div>
 
-                  <div className="flex items-center gap-2">
-                    {(['all', 'paid', 'unpaid'] as const).map((f) => (
-                      <button
-                        key={f}
-                        type="button"
-                        onClick={() => setOrderPaymentFilter(f)}
-                        className={`px-4 py-2.5 rounded-xl text-[15px] font-medium capitalize transition-colors ${
-                          orderPaymentFilter === f
-                            ? 'bg-[#171715] text-[#F7F4EE]'
-                            : 'bg-[#F7F4EE] text-[#77736D] hover:text-[#20201E]'
-                        }`}
-                      >
-                        {f}
-                      </button>
-                    ))}
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+                    <div className="relative">
+                      <Search className="w-4 h-4 text-[#77736D] absolute left-3.5 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="search"
+                        value={recentOrderSearch}
+                        onChange={(e) => {
+                          setRecentOrderSearch(e.target.value);
+                          setRecentPage(1);
+                        }}
+                        placeholder="Search order #, table, guest, contact..."
+                        aria-label="Search recent guest orders"
+                        className="pl-10 pr-4 py-2 rounded-xl bg-[#F7F4EE] border border-[#E2DBD0] text-[14px] text-[#20201E] focus:border-[#596B45] focus:outline-none w-full sm:w-64"
+                      />
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      {(['all', 'paid', 'unpaid'] as const).map((f) => (
+                        <button
+                          key={f}
+                          type="button"
+                          onClick={() => {
+                            setOrderPaymentFilter(f);
+                            setRecentPage(1);
+                          }}
+                          className={`px-4 py-2 rounded-xl text-[14px] font-medium capitalize transition-colors ${
+                            orderPaymentFilter === f
+                              ? 'bg-[#171715] text-[#F7F4EE]'
+                              : 'bg-[#F7F4EE] text-[#77736D] hover:text-[#20201E]'
+                          }`}
+                        >
+                          {f}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 </div>
 
                 <div className="p-4 sm:p-0">
-                  <div
-                    tabIndex={0}
-                    role="region"
-                    aria-label="Recent orders"
-                    className="responsive-table-wrapper stack-on-narrow"
-                  >
-                    <table className="w-full text-left text-[15px]">
-                      <thead className="bg-[#EDE7DC]/70 text-[#77736D] uppercase tracking-wider text-[13px]">
-                        <tr>
-                          <th className="px-6 py-4 border-b border-[#E2DBD0]">Order</th>
-                          <th className="px-6 py-4 border-b border-[#E2DBD0]">Table</th>
-                          <th className="px-6 py-4 border-b border-[#E2DBD0]">Items</th>
-                          <th className="px-6 py-4 border-b border-[#E2DBD0]">Amount</th>
-                          <th className="px-6 py-4 border-b border-[#E2DBD0]">Status</th>
-                          <th className="px-6 py-4 border-b border-[#E2DBD0]">Payment</th>
-                          <th className="px-6 py-4 border-b border-[#E2DBD0] text-right">Action</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-[#E2DBD0]/60">
-                        {filteredOrders.map((order) => (
-                          <tr key={order.id} className="hover:bg-[#F7F4EE]/60 transition-colors">
-                            <th data-label="Order" className="px-6 py-4 font-mono font-semibold text-[#20201E]">
-                              #{order.id}
-                            </th>
-                            <td data-label="Table" className="px-6 py-4 font-semibold text-[#20201E]">
-                              Table {order.tableNumber}
-                            </td>
-                            <td data-label="Items" className="px-6 py-4 text-[#77736D] max-w-xs truncate">
-                              {order.items.map((i) => `${i.quantity}× ${i.name}`).join(', ')}
-                            </td>
-                            <td data-label="Amount" className="px-6 py-4 font-mono font-semibold text-[#20201E]">
-                              ₹{order.total.toFixed(2)}
-                            </td>
-                            <td data-label="Status" className="px-6 py-4">
-                              <span className="text-[13px] font-semibold px-3 py-1 rounded-full uppercase bg-[#EDE7DC] text-[#20201E]">
-                                {order.status}
-                              </span>
-                            </td>
-                            <td data-label="Payment" className="px-6 py-4">
-                              <span
-                                className={`text-[13px] font-semibold px-3 py-1 rounded-full border uppercase ${getPaymentStatusToneClass(
-                                  order.paymentStatus,
-                                  order.refundStatus
-                                )}`}
-                              >
-                                ● {formatPaymentStatusLabel(order.paymentStatus, order.refundStatus)}
-                              </span>
-                            </td>
-                            <td data-label="Action" className="px-6 py-4 text-right">
-                              <button
-                                type="button"
-                                onClick={() => setSelectedOrder(order)}
-                                className="text-[15px] font-medium text-[#596B45] hover:underline px-3.5 py-2 rounded-xl border border-[#E2DBD0]"
-                              >
-                                Inspect
-                              </button>
-                            </td>
+                  {recentOrdersState.orders.length === 0 ? (
+                    <div className="py-12 px-6 text-center text-[#77736D]">
+                      {recentOrdersLoading
+                        ? 'Loading guest orders...'
+                        : 'No guest orders match the selected filter.'}
+                    </div>
+                  ) : (
+                    <div
+                      tabIndex={0}
+                      role="region"
+                      aria-label="Recent orders"
+                      className="responsive-table-wrapper stack-on-narrow"
+                    >
+                      <table className="w-full text-left text-[15px]">
+                        <thead className="bg-[#EDE7DC]/70 text-[#77736D] uppercase tracking-wider text-[13px]">
+                          <tr>
+                            <th className="px-6 py-4 border-b border-[#E2DBD0]">Order</th>
+                            <th className="px-6 py-4 border-b border-[#E2DBD0]">Table</th>
+                            <th className="px-6 py-4 border-b border-[#E2DBD0]">Items</th>
+                            <th className="px-6 py-4 border-b border-[#E2DBD0]">Amount</th>
+                            <th className="px-6 py-4 border-b border-[#E2DBD0]">Status</th>
+                            <th className="px-6 py-4 border-b border-[#E2DBD0]">Payment</th>
+                            <th className="px-6 py-4 border-b border-[#E2DBD0] text-right">Action</th>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+                        </thead>
+                        <tbody className="divide-y divide-[#E2DBD0]/60">
+                          {recentOrdersState.orders.map((order) => {
+                            const isRowExpanded = expandedRecentOrderIds.includes(order.id);
+                            const toggleExpandRow = () =>
+                              setExpandedRecentOrderIds((prev) =>
+                                prev.includes(order.id)
+                                  ? prev.filter((id) => id !== order.id)
+                                  : [...prev, order.id]
+                              );
+                            return (
+                              <React.Fragment key={order.id}>
+                                <tr className="hover:bg-[#F7F4EE]/60 transition-colors">
+                                  <th data-label="Order" className="px-6 py-4 font-mono font-semibold text-[#20201E]">
+                                    <button
+                                      type="button"
+                                      onClick={toggleExpandRow}
+                                      aria-expanded={isRowExpanded}
+                                      className="inline-flex items-center gap-2 text-left hover:text-[#596B45]"
+                                    >
+                                      <ChevronDown
+                                        className={`w-4 h-4 text-[#77736D] transition-transform ${
+                                          isRowExpanded ? 'rotate-180 text-[#596B45]' : ''
+                                        }`}
+                                      />
+                                      <span>#{order.id}</span>
+                                    </button>
+                                  </th>
+                                  <td data-label="Table" className="px-6 py-4 font-semibold text-[#20201E]">
+                                    Table {order.tableNumber}
+                                  </td>
+                                  <td data-label="Items" className="px-6 py-4 text-[#77736D] max-w-xs truncate">
+                                    {order.items.map((i) => `${i.quantity}× ${i.name}`).join(', ')}
+                                  </td>
+                                  <td data-label="Amount" className="px-6 py-4 font-mono font-semibold text-[#20201E]">
+                                    ₹{order.total.toFixed(2)}
+                                  </td>
+                                  <td data-label="Status" className="px-6 py-4">
+                                    <span className="text-[13px] font-semibold px-3 py-1 rounded-full uppercase bg-[#EDE7DC] text-[#20201E]">
+                                      {order.status}
+                                    </span>
+                                  </td>
+                                  <td data-label="Payment" className="px-6 py-4">
+                                    <span
+                                      className={`text-[13px] font-semibold px-3 py-1 rounded-full border uppercase ${getPaymentStatusToneClass(
+                                        order.paymentStatus,
+                                        order.refundStatus
+                                      )}`}
+                                    >
+                                      ● {formatPaymentStatusLabel(order.paymentStatus, order.refundStatus)}
+                                    </span>
+                                  </td>
+                                  <td data-label="Action" className="px-6 py-4 text-right">
+                                    <div className="inline-flex items-center gap-2">
+                                      <button
+                                        type="button"
+                                        onClick={toggleExpandRow}
+                                        className="text-[13px] font-medium text-[#77736D] hover:text-[#20201E] px-3 py-2 rounded-xl border border-[#E2DBD0]"
+                                      >
+                                        {isRowExpanded ? 'Collapse' : 'Expand'}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => setSelectedOrder(order)}
+                                        className="text-[15px] font-medium text-[#596B45] hover:underline px-3.5 py-2 rounded-xl border border-[#E2DBD0]"
+                                      >
+                                        Inspect
+                                      </button>
+                                    </div>
+                                  </td>
+                                </tr>
+                                {isRowExpanded && (
+                                  <tr className="bg-[#F7F4EE]/80">
+                                    <td colSpan={7} className="px-6 py-4">
+                                      <div className="rounded-xl bg-white border border-[#E2DBD0] p-4 space-y-3 text-[14px]">
+                                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-[13px]">
+                                          <div>
+                                            <span className="text-[#77736D]">Guest: </span>
+                                            <span className="font-semibold text-[#20201E]">
+                                              {order.customerName || `Table ${order.tableNumber} Guest`}
+                                            </span>
+                                          </div>
+                                          <div>
+                                            <span className="text-[#77736D]">Contact: </span>
+                                            <span className="font-mono font-semibold text-[#20201E]">
+                                              {order.customerPhone || '—'}
+                                            </span>
+                                          </div>
+                                          <div>
+                                            <span className="text-[#77736D]">Placed: </span>
+                                            <span className="font-mono text-[#20201E]">
+                                              {new Date(order.createdAt).toLocaleString([], {
+                                                dateStyle: 'medium',
+                                                timeStyle: 'short'
+                                              })}
+                                            </span>
+                                          </div>
+                                        </div>
+                                        <div className="flex flex-wrap gap-2">
+                                          {order.items.map((it, idx) => (
+                                            <span
+                                              key={`${order.id}-${it.menuItemId}-${idx}`}
+                                              className="px-2.5 py-1 rounded-lg bg-[#F7F4EE] border border-[#E2DBD0] text-[13px] text-[#20201E]"
+                                            >
+                                              {it.quantity}× {it.name} (₹{(it.price * it.quantity).toFixed(2)})
+                                            </span>
+                                          ))}
+                                        </div>
+                                        {order.specialInstructions && (
+                                          <div className="text-[13px] text-[#493528] bg-[#EDE7DC] px-3 py-1.5 rounded-lg w-fit">
+                                            <strong>Instructions:</strong> {order.specialInstructions}
+                                          </div>
+                                        )}
+                                        <div className="flex flex-wrap items-center justify-between gap-2 text-[12px] text-[#77736D] pt-1 border-t border-[#E2DBD0]/70">
+                                          <span>
+                                            Method: <strong className="text-[#20201E]">{formatPaymentMethodLabel(order.paymentMethod)}</strong>
+                                          </span>
+                                          <span>
+                                            Subtotal ₹{order.subtotal.toFixed(2)} + GST ₹{order.tax.toFixed(2)}
+                                          </span>
+                                        </div>
+                                      </div>
+                                    </td>
+                                  </tr>
+                                )}
+                              </React.Fragment>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
                 </div>
+
+                {/* Server-Side Pagination Footer */}
+                {(() => {
+                  const activePage = recentOrdersState.currentPage || 1;
+                  const totalPages = recentOrdersState.totalPages || 0;
+                  const totalOrders = recentOrdersState.totalOrders || 0;
+                  const pageLimit = recentOrdersState.limit || 10;
+                  const rangeStart = totalOrders === 0 ? 0 : (activePage - 1) * pageLimit + 1;
+                  const rangeEnd =
+                    totalOrders === 0
+                      ? 0
+                      : Math.min(totalOrders, (activePage - 1) * pageLimit + recentOrdersState.orders.length);
+                  const pageItems = getPaginationPageItems(activePage, totalPages);
+
+                  return (
+                    <div className="px-6 py-4 bg-[#F7F4EE]/70 border-t border-[#E2DBD0] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="text-[13px] text-[#77736D] font-medium">
+                        {totalOrders === 0
+                          ? 'Showing 0 of 0 orders'
+                          : `Showing ${rangeStart}–${rangeEnd} of ${totalOrders} orders`}
+                      </div>
+
+                      {totalPages > 0 && (
+                        <nav aria-label="Guest orders pagination" className="flex items-center gap-1.5 flex-wrap">
+                          <button
+                            type="button"
+                            disabled={activePage <= 1 || recentOrdersLoading}
+                            onClick={() => setRecentPage(Math.max(1, activePage - 1))}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[#E2DBD0] bg-white text-[13px] font-semibold text-[#20201E] hover:bg-[#EDE7DC] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                          >
+                            <ChevronLeft className="w-4 h-4" />
+                            <span>Previous</span>
+                          </button>
+
+                          {pageItems.map((entry, idx) =>
+                            entry === 'ellipsis' ? (
+                              <span key={`ellipsis-${idx}`} className="px-2 text-[#77736D] text-[13px]">
+                                …
+                              </span>
+                            ) : (
+                              <button
+                                key={entry}
+                                type="button"
+                                disabled={recentOrdersLoading}
+                                aria-current={entry === activePage ? 'page' : undefined}
+                                onClick={() => setRecentPage(entry)}
+                                className={`min-w-[34px] h-8 px-2.5 rounded-lg text-[13px] font-semibold transition-colors ${
+                                  entry === activePage
+                                    ? 'bg-[#171715] text-[#F7F4EE]'
+                                    : 'bg-white border border-[#E2DBD0] text-[#20201E] hover:bg-[#EDE7DC]'
+                                }`}
+                              >
+                                {entry}
+                              </button>
+                            )
+                          )}
+
+                          <button
+                            type="button"
+                            disabled={activePage >= totalPages || recentOrdersLoading}
+                            onClick={() => setRecentPage(Math.min(totalPages, activePage + 1))}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-[#E2DBD0] bg-white text-[13px] font-semibold text-[#20201E] hover:bg-[#EDE7DC] disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                          >
+                            <span>Next</span>
+                            <ChevronRight className="w-4 h-4" />
+                          </button>
+                        </nav>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
             </div>
           )}
@@ -1810,7 +2080,7 @@ export const OwnerDashboard: React.FC = () => {
                     setCreateUserError(null);
                     setNewUserForm({ ...newUserForm, phone: e.target.value });
                   }}
-                  placeholder="Mobile (OTP optional)"
+                  placeholder="Mobile Number (optional)"
                   aria-label="New user phone"
                   className="md:col-span-2 px-4 py-3 bg-[#F7F4EE] border border-[#E2DBD0] rounded-xl"
                 />

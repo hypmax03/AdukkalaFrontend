@@ -9,7 +9,6 @@ import {
   CheckCircle2,
   CreditCard,
   Lock,
-  Receipt,
   X
 } from 'lucide-react';
 

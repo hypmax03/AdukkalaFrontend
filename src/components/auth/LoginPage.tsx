@@ -1,23 +1,22 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useDemo } from '../../context/DemoContext';
 import { BrandLogo } from '../common/BrandLogo';
+import { loadGoogleIdentityScript } from '../../utils/googleAuth';
 import {
   Lock,
   Mail,
   User,
   Phone,
-  KeyRound,
   ArrowRight,
   AlertCircle,
-  UtensilsCrossed,
-  CheckCircle2
+  UtensilsCrossed
 } from 'lucide-react';
 
 export const LoginPage: React.FC = () => {
   const {
     loginStaff,
-    requestPhoneOtp,
-    verifyPhoneOtp,
+    loginWithGoogle,
+    getGoogleClientId,
     registerCustomer,
     setActiveWorkspace,
     authUser,
@@ -26,73 +25,94 @@ export const LoginPage: React.FC = () => {
   } = useDemo();
 
   const [mode, setMode] = useState<'login' | 'register'>('login');
-  const [loginMethod, setLoginMethod] = useState<'password' | 'otp'>('password');
   const [name, setName] = useState('');
   const [username, setUsername] = useState('');
   const [phone, setPhone] = useState('');
-  const [otpCode, setOtpCode] = useState('');
-  const [otpSent, setOtpSent] = useState(false);
-  const [otpCooldown, setOtpCooldown] = useState(0);
-  const [otpExpiresIn, setOtpExpiresIn] = useState(300);
-  const [otpNotice, setOtpNotice] = useState<string | null>(null);
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [googleSubmitting, setGoogleSubmitting] = useState(false);
+  const [googleReady, setGoogleReady] = useState<boolean>(false);
+  const [googleConfigMissing, setGoogleConfigMissing] = useState<boolean>(false);
+  const [googleLoadFailed, setGoogleLoadFailed] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (otpCooldown <= 0) return;
-    const t = window.setInterval(() => {
-      setOtpCooldown((s) => (s > 0 ? s - 1 : 0));
-    }, 1000);
-    return () => window.clearInterval(t);
-  }, [otpCooldown]);
+  const googleButtonContainerRef = useRef<HTMLDivElement | null>(null);
+  const loginWithGoogleRef = useRef(loginWithGoogle);
 
-  const handleRequestOtp = async () => {
-    if (submitting || otpCooldown > 0) return;
-    setErrorMsg(null);
-    setOtpNotice(null);
-    if (!phone.trim()) {
-      setErrorMsg('Please enter your registered mobile number.');
-      return;
-    }
-    setSubmitting(true);
-    const res = await requestPhoneOtp(phone.trim());
-    setSubmitting(false);
-    if (!res.ok) {
-      setErrorMsg(res.error || 'Unable to send OTP.');
-      return;
-    }
-    setOtpSent(true);
-    setOtpCooldown(res.cooldownSeconds ?? 60);
-    setOtpExpiresIn(res.expiresInSeconds ?? 300);
-    setOtpNotice(
-      `If ${phone.trim()} is linked to an ADUKKALA account, a 6-digit OTP has been sent via SMS.`
-    );
-  };
+  useEffect(() => {
+    loginWithGoogleRef.current = loginWithGoogle;
+  }, [loginWithGoogle]);
+
+  useEffect(() => {
+    if (authUser) return;
+    let cancelled = false;
+
+    const initGoogleButton = async () => {
+      const clientId = await getGoogleClientId();
+      if (cancelled) return;
+      if (!clientId) {
+        setGoogleConfigMissing(true);
+        setGoogleReady(false);
+        return;
+      }
+
+      setGoogleConfigMissing(false);
+      const loaded = await loadGoogleIdentityScript();
+      if (cancelled) return;
+      if (!loaded || !window.google?.accounts?.id) {
+        setGoogleLoadFailed(true);
+        return;
+      }
+
+      const container = googleButtonContainerRef.current;
+      if (!container) return;
+
+      container.innerHTML = '';
+      window.google.accounts.id.initialize({
+        client_id: clientId,
+        callback: async (response) => {
+          if (!response?.credential) {
+            setErrorMsg('Google Sign-In did not return a credential token. Please try again.');
+            return;
+          }
+          setErrorMsg(null);
+          setGoogleSubmitting(true);
+          const result = await loginWithGoogleRef.current(response.credential);
+          if (!cancelled) {
+            setGoogleSubmitting(false);
+            if (!result.ok) {
+              setErrorMsg(result.error || 'Google Sign-In failed.');
+            }
+          }
+        }
+      });
+
+      const buttonWidth = Math.min(360, Math.max(260, container.clientWidth || 320));
+      window.google.accounts.id.renderButton(container, {
+        type: 'standard',
+        theme: 'outline',
+        size: 'large',
+        text: 'continue_with',
+        shape: 'rectangular',
+        logo_alignment: 'left',
+        width: buttonWidth
+      });
+      setGoogleReady(true);
+      setGoogleLoadFailed(false);
+    };
+
+    void initGoogleButton();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [authUser, getGoogleClientId, mode]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (submitting) return;
+    if (submitting || googleSubmitting) return;
     setErrorMsg(null);
-
-    if (mode === 'login' && loginMethod === 'otp') {
-      if (!otpSent) {
-        await handleRequestOtp();
-        return;
-      }
-      if (!otpCode.trim()) {
-        setErrorMsg('Enter the 6-digit OTP sent to your mobile number.');
-        return;
-      }
-      setSubmitting(true);
-      const res = await verifyPhoneOtp(phone.trim(), otpCode.trim());
-      setSubmitting(false);
-      if (!res.ok) {
-        setErrorMsg(res.error || 'OTP verification failed.');
-      }
-      return;
-    }
 
     setSubmitting(true);
     const res =
@@ -220,39 +240,6 @@ export const LoginPage: React.FC = () => {
             </button>
           </div>
 
-          {mode === 'login' && (
-            <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-[#F7F4EE] border border-[#E2DBD0]">
-              <button
-                type="button"
-                onClick={() => {
-                  setLoginMethod('password');
-                  setErrorMsg(null);
-                }}
-                className={`py-2 rounded-lg text-[13px] font-semibold transition-colors ${
-                  loginMethod === 'password'
-                    ? 'bg-white text-[#20201E] shadow-xs border border-[#E2DBD0]'
-                    : 'text-[#77736D] hover:text-[#20201E]'
-                }`}
-              >
-                Password Login
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setLoginMethod('otp');
-                  setErrorMsg(null);
-                }}
-                className={`py-2 rounded-lg text-[13px] font-semibold transition-colors ${
-                  loginMethod === 'otp'
-                    ? 'bg-white text-[#20201E] shadow-xs border border-[#E2DBD0]'
-                    : 'text-[#77736D] hover:text-[#20201E]'
-                }`}
-              >
-                Mobile + OTP
-              </button>
-            </div>
-          )}
-
           {errorMsg && (
             <div
               role="alert"
@@ -263,218 +250,156 @@ export const LoginPage: React.FC = () => {
             </div>
           )}
 
-          {mode === 'login' && loginMethod === 'otp' ? (
+          {/* Customer Google Identity Services Sign-In */}
+          <div className="space-y-2.5">
+            <div
+              ref={googleButtonContainerRef}
+              className="min-h-[44px] flex items-center justify-center"
+            />
+            {googleSubmitting && (
+              <p className="text-center text-[12px] font-medium text-[#596B45]">
+                Verifying your Google account...
+              </p>
+            )}
+            {googleConfigMissing && (
+              <div className="p-3 rounded-xl bg-[#F7F4EE] border border-[#E2DBD0] text-[12px] text-[#77736D] text-center">
+                Google Sign-In is awaiting OAuth Client ID configuration (`VITE_GOOGLE_CLIENT_ID`). Customers and staff can still sign in below with email and password.
+              </div>
+            )}
+            {googleLoadFailed && !googleConfigMissing && (
+              <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-[12px] text-amber-900 text-center">
+                Unable to load Google Sign-In script. Check network/ad-blockers or use email and password below.
+              </div>
+            )}
+            {googleReady && (
+              <p className="text-center text-[11px] text-[#77736D]">
+                For customers. Staff, Manager &amp; Admin accounts use email/username and password.
+              </p>
+            )}
+          </div>
+
+          <div className="relative flex items-center py-0.5">
+            <div className="grow border-t border-[#E2DBD0]" />
+            <span className="shrink px-3 text-[11px] uppercase tracking-[0.14em] text-[#77736D] font-semibold">
+              Or with Email &amp; Password
+            </span>
+            <div className="grow border-t border-[#E2DBD0]" />
+          </div>
+
+          {mode === 'register' && (
             <>
               <div>
-                <label htmlFor="otp-phone" className="block font-semibold text-[#20201E] mb-2">
-                  Registered Mobile Number
+                <label htmlFor="register-name" className="block font-semibold text-[#20201E] mb-2">
+                  Full Name
+                </label>
+                <div className="relative">
+                  <User className="w-4 h-4 text-[#77736D] absolute left-4 top-1/2 -translate-y-1/2" />
+                  <input
+                    id="register-name"
+                    type="text"
+                    required
+                    autoComplete="name"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="e.g. Manu"
+                    className="w-full pl-11 pr-4 py-3 bg-[#F7F4EE] border border-[#E2DBD0] rounded-xl text-[#20201E] focus:border-[#596B45] focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="register-username" className="block font-semibold text-[#20201E] mb-2">
+                  Username <span className="text-[#77736D] font-normal">(optional)</span>
+                </label>
+                <div className="relative">
+                  <User className="w-4 h-4 text-[#77736D] absolute left-4 top-1/2 -translate-y-1/2" />
+                  <input
+                    id="register-username"
+                    type="text"
+                    autoComplete="username"
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                    placeholder="e.g. manu"
+                    className="w-full pl-11 pr-4 py-3 bg-[#F7F4EE] border border-[#E2DBD0] rounded-xl text-[#20201E] focus:border-[#596B45] focus:outline-none"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="register-phone" className="block font-semibold text-[#20201E] mb-2">
+                  Mobile Number <span className="text-[#77736D] font-normal">(optional)</span>
                 </label>
                 <div className="relative">
                   <Phone className="w-4 h-4 text-[#77736D] absolute left-4 top-1/2 -translate-y-1/2" />
                   <input
-                    id="otp-phone"
+                    id="register-phone"
                     type="tel"
-                    required
                     autoComplete="tel"
                     value={phone}
-                    onChange={(e) => {
-                      setPhone(e.target.value);
-                      if (otpSent) {
-                        setOtpSent(false);
-                        setOtpCode('');
-                        setOtpNotice(null);
-                      }
-                    }}
-                    placeholder="+91 98765 43210"
-                    className="w-full pl-11 pr-4 py-3 bg-[#F7F4EE] border border-[#E2DBD0] rounded-xl text-[#20201E] focus:border-[#596B45] focus:outline-none"
-                  />
-                </div>
-                <p className="text-[12px] text-[#77736D] mt-1.5">
-                  Supported for Customer, Staff, Manager &amp; Admin accounts with a linked mobile number.
-                </p>
-              </div>
-
-              {otpNotice && (
-                <div className="p-3.5 rounded-xl bg-[#596B45]/10 border border-[#596B45]/30 text-[#20201E] flex items-start gap-2.5 text-[13px]">
-                  <CheckCircle2 className="w-4 h-4 text-[#596B45] shrink-0 mt-0.5" />
-                  <div>
-                    <div>{otpNotice}</div>
-                    <div className="text-[12px] text-[#77736D] mt-0.5">
-                      Code valid for {Math.floor(otpExpiresIn / 60)} minutes.
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              {otpSent && (
-                <div>
-                  <div className="flex items-center justify-between mb-2">
-                    <label htmlFor="otp-code" className="block font-semibold text-[#20201E]">
-                      6-Digit Verification Code
-                    </label>
-                    <button
-                      type="button"
-                      disabled={otpCooldown > 0 || submitting}
-                      onClick={() => void handleRequestOtp()}
-                      className="text-[12px] font-semibold text-[#596B45] hover:underline disabled:text-[#77736D] disabled:no-underline"
-                    >
-                      {otpCooldown > 0 ? `Resend in ${otpCooldown}s` : 'Resend OTP'}
-                    </button>
-                  </div>
-                  <div className="relative">
-                    <KeyRound className="w-4 h-4 text-[#77736D] absolute left-4 top-1/2 -translate-y-1/2" />
-                    <input
-                      id="otp-code"
-                      type="text"
-                      inputMode="numeric"
-                      pattern="[0-9]*"
-                      maxLength={6}
-                      required
-                      autoComplete="one-time-code"
-                      value={otpCode}
-                      onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                      placeholder="Enter 6-digit OTP"
-                      className="w-full pl-11 pr-4 py-3 bg-[#F7F4EE] border border-[#E2DBD0] rounded-xl font-mono tracking-[0.25em] text-[#20201E] focus:border-[#596B45] focus:outline-none"
-                    />
-                  </div>
-                </div>
-              )}
-
-              <button
-                type="submit"
-                disabled={submitting}
-                className="btn-editorial-primary w-full disabled:opacity-50"
-              >
-                <span>
-                  {submitting
-                    ? otpSent
-                      ? 'Verifying OTP...'
-                      : 'Sending OTP...'
-                    : otpSent
-                      ? 'Verify & Sign In'
-                      : 'Send OTP'}
-                </span>
-                {!submitting && <ArrowRight className="w-4 h-4" />}
-              </button>
-            </>
-          ) : (
-            <>
-              {mode === 'register' && (
-                <>
-                  <div>
-                    <label htmlFor="register-name" className="block font-semibold text-[#20201E] mb-2">
-                      Full Name
-                    </label>
-                    <div className="relative">
-                      <User className="w-4 h-4 text-[#77736D] absolute left-4 top-1/2 -translate-y-1/2" />
-                      <input
-                        id="register-name"
-                        type="text"
-                        required
-                        autoComplete="name"
-                        value={name}
-                        onChange={(e) => setName(e.target.value)}
-                        placeholder="e.g. Manu"
-                        className="w-full pl-11 pr-4 py-3 bg-[#F7F4EE] border border-[#E2DBD0] rounded-xl text-[#20201E] focus:border-[#596B45] focus:outline-none"
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label htmlFor="register-username" className="block font-semibold text-[#20201E] mb-2">
-                      Username <span className="text-[#77736D] font-normal">(optional)</span>
-                    </label>
-                    <div className="relative">
-                      <User className="w-4 h-4 text-[#77736D] absolute left-4 top-1/2 -translate-y-1/2" />
-                      <input
-                        id="register-username"
-                        type="text"
-                        autoComplete="username"
-                        value={username}
-                        onChange={(e) => setUsername(e.target.value)}
-                        placeholder="e.g. manu"
-                        className="w-full pl-11 pr-4 py-3 bg-[#F7F4EE] border border-[#E2DBD0] rounded-xl text-[#20201E] focus:border-[#596B45] focus:outline-none"
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label htmlFor="register-phone" className="block font-semibold text-[#20201E] mb-2">
-                      Mobile Number <span className="text-[#77736D] font-normal">(optional, for OTP login)</span>
-                    </label>
-                    <div className="relative">
-                      <Phone className="w-4 h-4 text-[#77736D] absolute left-4 top-1/2 -translate-y-1/2" />
-                      <input
-                        id="register-phone"
-                        type="tel"
-                        autoComplete="tel"
-                        value={phone}
-                        onChange={(e) => setPhone(e.target.value)}
-                        placeholder="e.g. +91 98765 43210"
-                        className="w-full pl-11 pr-4 py-3 bg-[#F7F4EE] border border-[#E2DBD0] rounded-xl text-[#20201E] focus:border-[#596B45] focus:outline-none"
-                      />
-                    </div>
-                  </div>
-                </>
-              )}
-
-              <div>
-                <label htmlFor="login-email" className="block font-semibold text-[#20201E] mb-2">
-                  {mode === 'login' ? 'Email or Username' : 'Email Address'}
-                </label>
-                <div className="relative">
-                  <Mail className="w-4 h-4 text-[#77736D] absolute left-4 top-1/2 -translate-y-1/2" />
-                  <input
-                    id="login-email"
-                    type={mode === 'login' ? 'text' : 'email'}
-                    required
-                    autoComplete={mode === 'login' ? 'username' : 'email'}
-                    value={identifier}
-                    onChange={(e) => setIdentifier(e.target.value)}
-                    placeholder={mode === 'login' ? 'username or email@adukkala.in' : 'you@example.com'}
+                    onChange={(e) => setPhone(e.target.value)}
+                    placeholder="e.g. +91 98765 43210"
                     className="w-full pl-11 pr-4 py-3 bg-[#F7F4EE] border border-[#E2DBD0] rounded-xl text-[#20201E] focus:border-[#596B45] focus:outline-none"
                   />
                 </div>
               </div>
-
-              <div>
-                <label htmlFor="login-password" className="block font-semibold text-[#20201E] mb-2">
-                  Password
-                </label>
-                <div className="relative">
-                  <Lock className="w-4 h-4 text-[#77736D] absolute left-4 top-1/2 -translate-y-1/2" />
-                  <input
-                    id="login-password"
-                    type="password"
-                    required
-                    minLength={mode === 'register' ? 6 : undefined}
-                    autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder={mode === 'login' ? 'Enter your password' : 'Minimum 6 characters'}
-                    className="w-full pl-11 pr-4 py-3 bg-[#F7F4EE] border border-[#E2DBD0] rounded-xl text-[#20201E] focus:border-[#596B45] focus:outline-none"
-                  />
-                </div>
-              </div>
-
-              <button
-                type="submit"
-                disabled={submitting}
-                className="btn-editorial-primary w-full disabled:opacity-50"
-              >
-                <span>
-                  {submitting
-                    ? mode === 'login'
-                      ? 'Authenticating...'
-                      : 'Creating Account...'
-                    : mode === 'login'
-                      ? 'Sign In'
-                      : 'Create Customer Account'}
-                </span>
-                {!submitting && <ArrowRight className="w-4 h-4" />}
-              </button>
             </>
           )}
+
+          <div>
+            <label htmlFor="login-email" className="block font-semibold text-[#20201E] mb-2">
+              {mode === 'login' ? 'Email or Username' : 'Email Address'}
+            </label>
+            <div className="relative">
+              <Mail className="w-4 h-4 text-[#77736D] absolute left-4 top-1/2 -translate-y-1/2" />
+              <input
+                id="login-email"
+                type={mode === 'login' ? 'text' : 'email'}
+                required
+                autoComplete={mode === 'login' ? 'username' : 'email'}
+                value={identifier}
+                onChange={(e) => setIdentifier(e.target.value)}
+                placeholder={mode === 'login' ? 'username or email@adukkala.in' : 'you@example.com'}
+                className="w-full pl-11 pr-4 py-3 bg-[#F7F4EE] border border-[#E2DBD0] rounded-xl text-[#20201E] focus:border-[#596B45] focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label htmlFor="login-password" className="block font-semibold text-[#20201E] mb-2">
+              Password
+            </label>
+            <div className="relative">
+              <Lock className="w-4 h-4 text-[#77736D] absolute left-4 top-1/2 -translate-y-1/2" />
+              <input
+                id="login-password"
+                type="password"
+                required
+                minLength={mode === 'register' ? 6 : undefined}
+                autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder={mode === 'login' ? 'Enter your password' : 'Minimum 6 characters'}
+                className="w-full pl-11 pr-4 py-3 bg-[#F7F4EE] border border-[#E2DBD0] rounded-xl text-[#20201E] focus:border-[#596B45] focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <button
+            type="submit"
+            disabled={submitting || googleSubmitting}
+            className="btn-editorial-primary w-full disabled:opacity-50"
+          >
+            <span>
+              {submitting
+                ? mode === 'login'
+                  ? 'Authenticating...'
+                  : 'Creating Account...'
+                : mode === 'login'
+                  ? 'Sign In'
+                  : 'Create Customer Account'}
+            </span>
+            {!submitting && <ArrowRight className="w-4 h-4" />}
+          </button>
 
           <div className="pt-4 border-t border-[#E2DBD0] text-center space-y-2.5">
             <p className="text-[13px] text-[#77736D]">

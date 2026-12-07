@@ -24,7 +24,8 @@ import type {
   PosStatusInfo,
   PosDashboardSummary,
   PosSettlementPreview,
-  DailySettlementRecord
+  DailySettlementRecord,
+  PaginatedOrdersResponse
 } from '../types';
 import {
   INITIAL_CATEGORIES,
@@ -97,13 +98,8 @@ interface DemoContextType {
   authUser: AuthUser | null;
   authLoading: boolean;
   loginStaff: (identifier: string, password: string) => Promise<{ ok: boolean; error?: string; user?: AuthUser }>;
-  requestPhoneOtp: (phone: string) => Promise<{
-    ok: boolean;
-    cooldownSeconds?: number;
-    expiresInSeconds?: number;
-    error?: string;
-  }>;
-  verifyPhoneOtp: (phone: string, otp: string) => Promise<{ ok: boolean; error?: string; user?: AuthUser }>;
+  loginWithGoogle: (credential: string) => Promise<{ ok: boolean; error?: string; user?: AuthUser }>;
+  getGoogleClientId: () => Promise<string>;
   updateMyPhone: (phone: string) => Promise<ActionResult>;
   registerCustomer: (payload: {
     name: string;
@@ -180,6 +176,14 @@ interface DemoContextType {
   // Orders (MongoDB persisted)
   orders: Order[];
   myOrders: Order[];
+  ordersRealtimeVersion: number;
+  fetchPaginatedOrders: (params: {
+    page: number;
+    limit?: number;
+    payment?: 'all' | 'paid' | 'unpaid';
+    search?: string;
+    signal?: AbortSignal;
+  }) => Promise<PaginatedOrdersResponse>;
   activeOrderId: string | null;
   setActiveOrderId: (id: string | null) => void;
   refreshOrders: () => Promise<void>;
@@ -561,6 +565,7 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [authLoading, setAuthLoading] = useState<boolean>(true);
   const [menuLoading, setMenuLoading] = useState<boolean>(true);
   const [ordersLoading, setOrdersLoading] = useState<boolean>(false);
+  const [ordersRealtimeVersion, setOrdersRealtimeVersion] = useState<number>(0);
   const [staffUsers, setStaffUsers] = useState<AuthUser[]>([]);
 
   const [currentTable, setCurrentTableState] = useState<string>(
@@ -932,6 +937,30 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
     [authUser, currentTable, handleSessionExpired, refreshMyOrders, syncServerClockFromOrders]
   );
 
+  const fetchPaginatedOrders = useCallback(
+    async (params: {
+      page: number;
+      limit?: number;
+      payment?: 'all' | 'paid' | 'unpaid';
+      search?: string;
+      signal?: AbortSignal;
+    }): Promise<PaginatedOrdersResponse> => {
+      const query = new URLSearchParams();
+      query.set('page', String(Math.max(1, params.page)));
+      query.set('limit', String(params.limit ?? 10));
+      if (params.payment && params.payment !== 'all') {
+        query.set('payment', params.payment);
+      }
+      if (params.search && params.search.trim()) {
+        query.set('search', params.search.trim());
+      }
+      return apiRequest<PaginatedOrdersResponse>(`/api/orders?${query.toString()}`, {
+        signal: params.signal
+      });
+    },
+    []
+  );
+
   const refreshAuth = useCallback(async (signal?: AbortSignal): Promise<AuthUser | null> => {
     try {
       const data = await apiRequest<{ user: AuthUser }>('/api/auth/me', { signal });
@@ -1300,6 +1329,7 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       if (isOps) {
         setAnalyticsVersion((v) => v + 1);
+        setOrdersRealtimeVersion((v) => v + 1);
         setOrders((prev) => {
           const alreadyKnown = prev.some((o) => o.id === incoming.id);
           if (eventName === 'order:created' && !alreadyKnown) {
@@ -1345,6 +1375,7 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       if (isOps) {
         setAnalyticsVersion((v) => v + 1);
+        setOrdersRealtimeVersion((v) => v + 1);
         setOrders((prev) => upsertOrderRecord(prev, cancelled));
         showToast(`Order #${cancelled.id} cancelled by customer.`);
         void loadStaffStationTickets(activeUser);
@@ -1726,32 +1757,22 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  const requestPhoneOtp = async (phone: string) => {
+  const getGoogleClientId = useCallback(async (): Promise<string> => {
+    const fromEnv = String(import.meta.env.VITE_GOOGLE_CLIENT_ID || '').trim();
+    if (fromEnv) return fromEnv;
     try {
-      const data = await apiRequest<{
-        ok: boolean;
-        cooldownSeconds?: number;
-        expiresInSeconds?: number;
-      }>('/api/auth/otp/request', {
-        method: 'POST',
-        body: JSON.stringify({ phone: phone.trim() })
-      });
-      return {
-        ok: true,
-        cooldownSeconds: data.cooldownSeconds ?? 60,
-        expiresInSeconds: data.expiresInSeconds ?? 300
-      };
-    } catch (err) {
-      const message = err instanceof Error ? err.message : 'Unable to send OTP.';
-      return { ok: false, error: message };
+      const cfg = await apiRequest<{ googleClientId?: string }>('/api/auth/config');
+      return String(cfg.googleClientId || '').trim();
+    } catch {
+      return '';
     }
-  };
+  }, []);
 
-  const verifyPhoneOtp = async (phone: string, otp: string) => {
+  const loginWithGoogle = async (credential: string) => {
     try {
-      const data = await apiRequest<{ user: AuthUser; token?: string }>('/api/auth/otp/verify', {
+      const data = await apiRequest<{ user: AuthUser; token?: string }>('/api/auth/google', {
         method: 'POST',
-        body: JSON.stringify({ phone: phone.trim(), otp: otp.trim() })
+        body: JSON.stringify({ credential })
       });
       if (data.token) {
         setAuthToken(data.token);
@@ -1759,7 +1780,7 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
       await completeAuthenticatedSession(data.user, 'Signed in');
       return { ok: true, user: data.user };
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Invalid or expired OTP.';
+      const message = err instanceof Error ? err.message : 'Google Sign-In failed.';
       return { ok: false, error: message };
     }
   };
@@ -2812,8 +2833,8 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
         authUser,
         authLoading,
         loginStaff,
-        requestPhoneOtp,
-        verifyPhoneOtp,
+        loginWithGoogle,
+        getGoogleClientId,
         updateMyPhone,
         registerCustomer,
         logoutStaff,
@@ -2867,6 +2888,8 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
         signOutGuest,
         orders,
         myOrders,
+        ordersRealtimeVersion,
+        fetchPaginatedOrders,
         activeOrderId,
         setActiveOrderId,
         refreshOrders,
