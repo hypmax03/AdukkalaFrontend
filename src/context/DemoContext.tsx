@@ -665,6 +665,7 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const authUserRef = useRef<AuthUser | null>(null);
   const currentTableRef = useRef<string>('');
   const activeOrderIdRef = useRef<string | null>(null);
+  const authEpochRef = useRef<number>(0);
   const guestOrderTokensRef = useRef<Record<string, string>>(loadGuestOrderTokens());
 
   useEffect(() => {
@@ -866,11 +867,14 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
   // Persist customer draft selection & table ID locally (never fake orders)
   useEffect(() => {
     try {
+      const canPersistGuestOrderId = Boolean(
+        !authUser && activeOrderId && guestOrderTokensRef.current[activeOrderId]
+      );
       localStorage.setItem(
         DRAFT_STORAGE_KEY,
         JSON.stringify({
           currentTable,
-          activeOrderId,
+          ...(canPersistGuestOrderId ? { activeOrderId } : {}),
           cart,
           guestProfile
         })
@@ -878,12 +882,25 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } catch {
       // ignore
     }
-  }, [currentTable, activeOrderId, cart, guestProfile]);
+  }, [authUser, currentTable, activeOrderId, cart, guestProfile]);
 
-  const handleSessionExpired = useCallback(() => {
+  /**
+   * Resets all authenticated user/customer state and cancels pending order fetches
+   * on logout or session expiry without clearing restaurant catalog or cart items.
+   * @param {boolean} [isExpiredSession=false] Whether cleanup was triggered by 401 expiry.
+   */
+  const clearPrivateSessionState = useCallback((isExpiredSession = false) => {
+    authEpochRef.current += 1;
+    ordersAbortRef.current?.abort();
+    processedEventIdsRef.current.clear();
+
     setAuthToken(null);
     setAuthUser(null);
     setMyOrders([]);
+    setOrders([]);
+    setActiveOrderId(null);
+    setMyRatings({});
+    setNotificationPopup(null);
     setStaffUsers([]);
     setStaffCalls([]);
     setStaffStationData({ liveTickets: [], servedHistory: [], archivedTickets: [] });
@@ -892,9 +909,29 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setSettlements([]);
     setFoodReviews([]);
     setPathRoleOverride(null);
-    refreshSocketAuthSession();
-    showToast('Session expired. Please log in again.');
+
+    try {
+      const raw = localStorage.getItem(DRAFT_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          delete parsed.activeOrderId;
+          localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(parsed));
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+
+    refreshSocketAuthSession({ preserveSubscriptions: false });
+    if (isExpiredSession) {
+      showToast('Session expired. Please log in again.');
+    }
   }, [showToast]);
+
+  const handleSessionExpired = useCallback(() => {
+    clearPrivateSessionState(true);
+  }, [clearPrivateSessionState]);
 
   const syncServerClockFromOrders = useCallback((list: Order[]) => {
     const sample = list.find((o) => typeof o.serverNow === 'number');
@@ -906,12 +943,14 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const refreshMyOrders = useCallback(
     async (userOverride?: AuthUser | null, signal?: AbortSignal) => {
       const activeUser = userOverride !== undefined ? userOverride : authUser;
+      const callEpoch = authEpochRef.current;
       if (!activeUser) {
         setMyOrders([]);
         return;
       }
       try {
         const data = await apiRequest<{ orders: Order[] }>('/api/orders/my', { signal });
+        if (callEpoch !== authEpochRef.current) return;
         const rawList = (data.orders || []).filter((o) => o.status !== 'CANCELLED');
         syncServerClockFromOrders(rawList);
         const isOps = ['admin', 'manager', 'staff'].includes(activeUser.role);
@@ -921,6 +960,7 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
           : rawList.filter((o) => isOrderWithinCustomerWindow(o, serverNowMs));
         setMyOrders(list);
       } catch (err) {
+        if (callEpoch !== authEpochRef.current) return;
         if (err instanceof ApiError && err.isAborted) return;
         if (err instanceof ApiError && err.status === 401) {
           handleSessionExpired();
@@ -933,6 +973,7 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const refreshOrders = useCallback(
     async (userOverride?: AuthUser | null, _tableOverride?: string) => {
       const activeUser = userOverride !== undefined ? userOverride : authUser;
+      const callEpoch = authEpochRef.current;
 
       ordersAbortRef.current?.abort();
       const controller = new AbortController();
@@ -944,6 +985,7 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
           const data = await apiRequest<{ orders: Order[] }>('/api/orders', {
             signal: controller.signal
           });
+          if (callEpoch !== authEpochRef.current) return;
           const list = data.orders || [];
           syncServerClockFromOrders(list);
           setOrders(list);
@@ -959,6 +1001,7 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
               body: JSON.stringify({ credentials: creds }),
               signal: controller.signal
             });
+            if (callEpoch !== authEpochRef.current) return;
             const rawList = (data.orders || []).filter((o) => o.status !== 'CANCELLED');
             syncServerClockFromOrders(rawList);
             const serverNowMs = Date.now() + serverClockOffsetRef.current;
@@ -975,12 +1018,13 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
             setOrders([]);
           }
         }
-        if (activeUser) {
+        if (activeUser && callEpoch === authEpochRef.current) {
           await refreshMyOrders(activeUser, controller.signal);
-        } else {
+        } else if (callEpoch === authEpochRef.current) {
           setMyOrders([]);
         }
       } catch (err) {
+        if (callEpoch !== authEpochRef.current) return;
         if (err instanceof ApiError && err.isAborted) return;
         if (err instanceof ApiError && err.status === 401) {
           handleSessionExpired();
@@ -1700,6 +1744,8 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const handleBroadcast = (ev: MessageEvent) => {
       if (ev.data?.type === 'ORDERS_UPDATED') {
         void refreshOrders();
+      } else if (ev.data?.type === 'AUTH_LOGOUT') {
+        clearPrivateSessionState(false);
       }
     };
     channel?.addEventListener('message', handleBroadcast);
@@ -1766,6 +1812,7 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
     loadTableStaffCall,
     refreshMenuCatalog,
     refreshOrders,
+    clearPrivateSessionState,
     showToast
   ]);
 
@@ -1797,9 +1844,11 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
   );
 
   const completeAuthenticatedSession = async (user: AuthUser, greetingVerb = 'Signed in') => {
+    authEpochRef.current += 1;
     setAuthUser(user);
     setAuthLoading(false);
-    refreshSocketAuthSession();
+    setActiveOrderId(null);
+    refreshSocketAuthSession({ preserveSubscriptions: false });
     await refreshOrders(user);
     if (['admin', 'manager', 'staff'].includes(user.role)) {
       void loadStaffCalls(user);
@@ -1939,24 +1988,21 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
     try {
       await apiRequest('/api/auth/logout', { method: 'POST' });
     } catch {
-      // ignore
+      // ignore network error; always clear local private state immediately
     }
-    setAuthToken(null);
-    setAuthUser(null);
-    setMyOrders([]);
-    setStaffUsers([]);
-    setStaffCalls([]);
-    setStaffStationData({ liveTickets: [], servedHistory: [], archivedTickets: [] });
-    setAnalyticsData(null);
-    setPosDashboard(null);
-    setSettlements([]);
-    setFoodReviews([]);
+    clearPrivateSessionState(false);
     setIntendedPath(null);
-    setPathRoleOverride(null);
     setRequestedWorkspace('login');
     syncBrowserUrl('login', 'overview');
-    refreshSocketAuthSession();
-    await refreshOrders(null);
+    if (typeof window !== 'undefined' && 'BroadcastChannel' in window) {
+      const bc = new BroadcastChannel('adukkala_orders_channel');
+      bc.postMessage({ type: 'AUTH_LOGOUT' });
+      bc.close();
+    }
+    // Preserve legitimate unauthenticated guest orders if any, otherwise stays empty []
+    if (Object.keys(guestOrderTokensRef.current).length > 0) {
+      await refreshOrders(null);
+    }
     showToast('Logged out successfully.');
   };
 
@@ -2348,7 +2394,8 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (typeof savedOrder.serverNow === 'number') {
         serverClockOffsetRef.current = savedOrder.serverNow - Date.now();
       }
-      if (savedOrder.publicToken) {
+      // Only store cryptographic guest tracking tokens when placed as an anonymous guest (!authUser)
+      if (!authUser && savedOrder.publicToken) {
         guestOrderTokensRef.current = {
           ...guestOrderTokensRef.current,
           [savedOrder.id]: savedOrder.publicToken

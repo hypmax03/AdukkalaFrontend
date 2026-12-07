@@ -146,7 +146,26 @@ export function connectSocket(): Socket {
   return socket;
 }
 
-export function refreshSocketAuthSession(): Socket {
+/**
+ * Leaves all tracked order rooms on the active socket and clears local subscription cache.
+ * Called on logout/session expiry so stale private order updates cannot be received.
+ */
+export function clearTrackedOrderRooms(): void {
+  subscribedOrders.clear();
+  if (socketSingleton?.connected) {
+    socketSingleton.emit('order:unsubscribe_all');
+  }
+}
+
+/**
+ * Re-authenticates the Socket.IO connection cleanly after login or logout.
+ * @param {object} [options]
+ * @param {boolean} [options.preserveSubscriptions=true] Clear tracked order subscriptions when false.
+ */
+export function refreshSocketAuthSession({ preserveSubscriptions = true } = {}): Socket {
+  if (!preserveSubscriptions) {
+    clearTrackedOrderRooms();
+  }
   const socket = getOrCreateSocket();
   if (socket.connected) {
     socket.disconnect();
