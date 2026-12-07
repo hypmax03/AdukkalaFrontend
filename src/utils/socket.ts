@@ -1,8 +1,10 @@
 import { io, type Socket } from 'socket.io-client';
 import type {
+  DailySettlementRecord,
   FoodReviewRecord,
   MenuItem,
   Order,
+  PosSessionSummary,
   StaffCallRecord,
   TableInfo,
   WebsiteConfig
@@ -14,6 +16,23 @@ export type SocketConnectionState =
   | 'connecting'
   | 'connected'
   | 'reconnecting';
+
+export interface PosRealtimePayload {
+  eventId?: string;
+  emittedAt?: number;
+  posOpen?: boolean;
+  status?: 'OPEN' | 'CLOSED';
+  currentIstDate?: string;
+  isNewBusinessDate?: boolean;
+  session?: PosSessionSummary | null;
+  message?: string;
+}
+
+export interface SettlementCreatedPayload {
+  eventId?: string;
+  emittedAt?: number;
+  settlement: DailySettlementRecord;
+}
 
 export interface StaffCallPayload {
   eventId?: string;

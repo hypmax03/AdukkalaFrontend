@@ -368,6 +368,101 @@ export const AnalyticsPanel: React.FC = () => {
               </div>
             </div>
           </div>
+
+          {/* Business Sessions Comparison & Cancellation/Refund Trends */}
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <div className="lg:col-span-2 editorial-card bg-white space-y-4">
+              <div className="border-b border-[#E2DBD0] pb-3 flex items-center justify-between gap-2">
+                <h2 className="type-card text-[#20201E]">Business-Session Comparisons</h2>
+                <span className="text-[12px] text-[#77736D]">By IST Business Session</span>
+              </div>
+              {!analyticsData.sessionComparison || analyticsData.sessionComparison.length === 0 ? (
+                <p className="text-[14px] text-[#77736D] py-6 text-center">
+                  No business session history recorded yet.
+                </p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-[13px]">
+                    <thead className="text-[11px] uppercase tracking-wider text-[#77736D] border-b border-[#E2DBD0]">
+                      <tr>
+                        <th className="py-2 pr-3">Session</th>
+                        <th className="py-2 pr-3">Date (IST)</th>
+                        <th className="py-2 pr-3">Status</th>
+                        <th className="py-2 pr-3">Orders</th>
+                        <th className="py-2 pr-3">Cash</th>
+                        <th className="py-2 pr-3">Online</th>
+                        <th className="py-2 text-right">Net Sales</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#E2DBD0]/60">
+                      {analyticsData.sessionComparison.map((ses) => (
+                        <tr key={ses.sessionCode}>
+                          <td className="py-2.5 pr-3 font-mono font-semibold text-[#20201E]">
+                            {ses.sessionCode}
+                          </td>
+                          <td className="py-2.5 pr-3 font-mono text-[#77736D]">{ses.businessDate}</td>
+                          <td className="py-2.5 pr-3 uppercase text-[11px] font-bold">
+                            {ses.status}
+                          </td>
+                          <td className="py-2.5 pr-3 font-mono">{ses.totalOrders}</td>
+                          <td className="py-2.5 pr-3 font-mono">₹{ses.cashCollections.toFixed(0)}</td>
+                          <td className="py-2.5 pr-3 font-mono text-[#596B45]">
+                            ₹{ses.onlineCollections.toFixed(0)}
+                          </td>
+                          <td className="py-2.5 text-right font-mono font-semibold text-[#20201E]">
+                            ₹{ses.netSales.toFixed(2)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            <div className="editorial-card bg-white space-y-4">
+              <div className="border-b border-[#E2DBD0] pb-3">
+                <h2 className="type-card text-[#20201E]">Cancellation &amp; Refund Trends</h2>
+              </div>
+              <div className="space-y-4 text-[13px]">
+                <div>
+                  <div className="font-semibold text-[#20201E] mb-1.5">Recent Cancellations</div>
+                  {!analyticsData.cancellationTrend || analyticsData.cancellationTrend.length === 0 ? (
+                    <p className="text-[#77736D]">No cancellations in this range.</p>
+                  ) : (
+                    <div className="space-y-1.5">
+                      {analyticsData.cancellationTrend.slice(-5).map((c) => (
+                        <div key={c.key} className="flex justify-between font-mono">
+                          <span className="text-[#77736D]">{c.label}</span>
+                          <span className="text-rose-700 font-semibold">
+                            {c.count} ord (₹{c.amount.toFixed(0)})
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="pt-3 border-t border-[#E2DBD0]">
+                  <div className="font-semibold text-[#20201E] mb-1.5">Recent Refunds</div>
+                  {!analyticsData.refundTrend || analyticsData.refundTrend.length === 0 ? (
+                    <p className="text-[#77736D]">No refunds processed in this range.</p>
+                  ) : (
+                    <div className="space-y-1.5">
+                      {analyticsData.refundTrend.slice(-5).map((r) => (
+                        <div key={r.key} className="flex justify-between font-mono">
+                          <span className="text-[#77736D]">{r.label}</span>
+                          <span className="text-purple-800 font-semibold">
+                            {r.count} ref (₹{r.amount.toFixed(0)})
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
         </>
       )}
     </div>

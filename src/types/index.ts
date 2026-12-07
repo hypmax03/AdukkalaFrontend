@@ -243,6 +243,20 @@ export interface AnalyticsResponse {
   dailyTrend: AnalyticsBucketPoint[];
   weeklyTrend: AnalyticsBucketPoint[];
   monthlyTrend: AnalyticsBucketPoint[];
+  cancellationTrend?: Array<{ key: string; label: string; count: number; amount: number }>;
+  refundTrend?: Array<{ key: string; label: string; count: number; amount: number }>;
+  sessionComparison?: Array<{
+    sessionCode: string;
+    businessDate: string;
+    status: string;
+    totalOrders: number;
+    grossSales: number;
+    netSales: number;
+    collectedRevenue: number;
+    cashCollections: number;
+    onlineCollections: number;
+    refunds: number;
+  }>;
   popularDishes: Array<{
     menuItemId: string;
     name: string;
@@ -318,5 +332,116 @@ export type OwnerTabType =
   | 'customers'
   | 'users'
   | 'payments'
+  | 'settlements'
   | 'analytics'
   | 'settings';
+
+export interface PosActorSnapshot {
+  id?: string;
+  name?: string;
+  role?: string;
+}
+
+export interface PosSessionSummary {
+  id: string;
+  sessionCode: string;
+  businessDate: string;
+  sequenceNumber: number;
+  status: 'OPEN' | 'CLOSING' | 'CLOSED';
+  openedAt: number;
+  closedAt?: number;
+  openedBy?: PosActorSnapshot;
+  closedBy?: PosActorSnapshot;
+  settlementId?: string;
+}
+
+export interface PosStatusInfo {
+  posOpen: boolean;
+  status: 'OPEN' | 'CLOSED';
+  currentIstDate: string;
+  isCrossedMidnight: boolean;
+  activeSession: PosSessionSummary | null;
+  lastClosedSession: PosSessionSummary | null;
+  message: string;
+}
+
+export interface PosOrderSummary {
+  totalOrders: number;
+  pendingOrders: number;
+  acceptedOrders: number;
+  preparingOrders: number;
+  readyOrders: number;
+  completedOrders: number;
+  cancelledOrders: number;
+}
+
+export interface PosCashSummary {
+  expectedCashCollections: number;
+  payAtCounterCollections: number;
+  directCashCollections: number;
+  cashTransactionsCount: number;
+  cashRefunds: number;
+  actualCashCounted: number;
+  cashDifference: number;
+  finalCashAmount: number;
+}
+
+export interface PosOnlineSummary {
+  verifiedOnlineCollections: number;
+  verifiedOnlineCount: number;
+  failedPaymentsAmount: number;
+  failedPaymentsCount: number;
+  pendingPaymentsAmount: number;
+  pendingPaymentsCount: number;
+  onlineRefunds: number;
+  netOnlineCollections: number;
+  gatewaySettlementNote: string;
+}
+
+export interface PosFinancialMetrics {
+  orderSummary: PosOrderSummary;
+  grossSales: number;
+  discounts: number;
+  refunds: number;
+  netSales: number;
+  totalCollectedPayments: number;
+  outstandingPayments: number;
+  cashSummary: PosCashSummary;
+  onlineSummary: PosOnlineSummary;
+  expectedCash: number;
+  actualCash: number;
+  cashDifference: number;
+}
+
+export interface PosDashboardSummary extends PosFinancialMetrics {
+  posOpen: boolean;
+  currentIstDate: string;
+  isCrossedMidnight: boolean;
+  session: PosSessionSummary | null;
+  todayOrders: number;
+  todayRevenue: number;
+}
+
+export interface PosSettlementPreview extends PosFinancialMetrics {
+  session: PosSessionSummary;
+  currentIstDate: string;
+  previewTimestamp: number;
+  inFlightOnlineCount: number;
+}
+
+export interface DailySettlementRecord extends PosFinancialMetrics {
+  id: string;
+  settlementNumber: string;
+  sessionId: string;
+  sessionCode: string;
+  businessDate: string;
+  openedAt: number;
+  closedAt: number;
+  openedBy?: PosActorSnapshot;
+  closedBy?: PosActorSnapshot;
+  createdBy?: PosActorSnapshot;
+  closingNotes?: string;
+  status: 'FINALIZED' | 'LOCKED';
+  locked: boolean;
+  createdAt: number;
+}

@@ -66,6 +66,7 @@ export const OrderTracking: React.FC = () => {
     signOutGuest,
     activeTableCall,
     requestStaffCall,
+    posStatus,
     showToast,
     setActiveWorkspace,
     getPermittedRouteForRole
@@ -500,6 +501,15 @@ export const OrderTracking: React.FC = () => {
         {/* TAB 1: LIVE ORDER CHECKOUT, TRACKING & CONFIRMATION */}
         {activeTab === 'track' && (
           <div className="space-y-8">
+            {!posStatus.posOpen && (
+              <div
+                role="status"
+                className="p-4 rounded-2xl bg-[#20201E] text-[#F7F4EE] border border-[#B69A63]/40 text-[15px] font-medium text-center"
+              >
+                Restaurant ordering is currently closed. Please check back later.
+              </div>
+            )}
+
             {cart.length > 0 && (
               <form
                 onSubmit={handleTabCheckoutSubmit}
@@ -738,19 +748,21 @@ export const OrderTracking: React.FC = () => {
                   </button>
                   <button
                     type="submit"
-                    disabled={isPlacingTabOrder || hasOutOfStockCartItem}
+                    disabled={isPlacingTabOrder || hasOutOfStockCartItem || !posStatus.posOpen}
                     className="btn-editorial-primary flex-1 disabled:opacity-50"
                   >
                     <span>
-                      {isPlacingTabOrder
-                        ? checkoutPaymentMethod === 'RAZORPAY'
-                          ? 'Opening Payment...'
-                          : 'Placing Order...'
-                        : checkoutPaymentMethod === 'RAZORPAY'
-                          ? `Pay Online · ₹${cartGrandTotal.toFixed(2)}`
-                          : `Place Order · ₹${cartGrandTotal.toFixed(2)}`}
+                      {!posStatus.posOpen
+                        ? 'Ordering Closed'
+                        : isPlacingTabOrder
+                          ? checkoutPaymentMethod === 'RAZORPAY'
+                            ? 'Opening Payment...'
+                            : 'Placing Order...'
+                          : checkoutPaymentMethod === 'RAZORPAY'
+                            ? `Pay Online · ₹${cartGrandTotal.toFixed(2)}`
+                            : `Place Order · ₹${cartGrandTotal.toFixed(2)}`}
                     </span>
-                    {!isPlacingTabOrder && <ArrowRight className="w-4 h-4" />}
+                    {!isPlacingTabOrder && posStatus.posOpen && <ArrowRight className="w-4 h-4" />}
                   </button>
                 </div>
               </form>
@@ -1135,13 +1147,17 @@ export const OrderTracking: React.FC = () => {
                           <>
                             <button
                               type="button"
-                              disabled={isRetryingPayment}
+                              disabled={isRetryingPayment || !posStatus.posOpen}
                               onClick={() => void handleRetryOnlinePayment(order)}
                               className="btn-editorial-primary disabled:opacity-50"
                             >
                               <CreditCard className="w-4 h-4" />
                               <span>
-                                {isRetryingPayment ? 'Opening Payment...' : 'Retry Payment'}
+                                {!posStatus.posOpen
+                                  ? 'Online Payments Closed'
+                                  : isRetryingPayment
+                                    ? 'Opening Payment...'
+                                    : 'Retry Payment'}
                               </span>
                             </button>
                             <button

@@ -58,6 +58,7 @@ export const RestaurantStorefront: React.FC<RestaurantStorefrontProps> = ({
 }) => {
   const {
     authUser,
+    posStatus,
     getPermittedRouteForRole,
     websiteConfig,
     categories: categoryObjects,
@@ -769,6 +770,15 @@ export const RestaurantStorefront: React.FC<RestaurantStorefrontProps> = ({
                 </div>
 
                 {/* Food Categories Below Header (No pill-style toggles) */}
+                {!posStatus.posOpen && !isOperationsUser && (
+                  <div
+                    role="status"
+                    className="p-4 rounded-xl bg-[#20201E] text-[#F7F4EE] border border-[#B69A63]/40 text-[14px] font-medium text-center"
+                  >
+                    Restaurant ordering is currently closed. Please check back later.
+                  </div>
+                )}
+
                 <div className="grid grid-cols-4 xl:grid-cols-8 gap-2.5 lg:gap-3">
                   {displayCategories.map((cat) => {
                     const active = selectedCategory === cat.value && !selectedCollection;

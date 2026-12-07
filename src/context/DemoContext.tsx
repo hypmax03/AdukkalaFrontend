@@ -20,7 +20,11 @@ import type {
   NotificationPopupAction,
   StaffCallRecord,
   StaffStationResponse,
-  AnalyticsResponse
+  AnalyticsResponse,
+  PosStatusInfo,
+  PosDashboardSummary,
+  PosSettlementPreview,
+  DailySettlementRecord
 } from '../types';
 import {
   INITIAL_CATEGORIES,
@@ -38,10 +42,12 @@ import {
   subscribeToOrderRoom,
   type MenuUpdatedPayload,
   type OrderRealtimePayload,
+  type PosRealtimePayload,
   type RatingUpdatedPayload,
   type ReviewDeletedPayload,
   type ReviewSubmittedPayload,
   type SettingsUpdatedPayload,
+  type SettlementCreatedPayload,
   type SocketConnectionState,
   type StaffCallPayload,
   type StaffStationSyncPayload,
@@ -265,6 +271,30 @@ interface DemoContextType {
   analyticsVersion: number;
   loadAnalytics: (params?: { range?: string; from?: string; to?: string }) => Promise<void>;
 
+  // POS Business Day, Closing & Settlements
+  posStatus: PosStatusInfo;
+  posDashboard: PosDashboardSummary | null;
+  settlementPreview: PosSettlementPreview | null;
+  settlementPreviewLoading: boolean;
+  settlements: DailySettlementRecord[];
+  settlementsLoading: boolean;
+  loadPosStatus: () => Promise<void>;
+  loadPosDashboard: () => Promise<void>;
+  loadSettlementPreview: () => Promise<PosSettlementPreview | null>;
+  closePosSession: (payload: {
+    actualCashCounted: number;
+    closingNotes?: string;
+    allowInFlightOnline?: boolean;
+  }) => Promise<{ ok: boolean; settlement?: DailySettlementRecord; error?: string }>;
+  reopenPosSession: () => Promise<{ ok: boolean; isNewBusinessDate?: boolean; error?: string }>;
+  loadSettlements: (filters?: {
+    from?: string;
+    to?: string;
+    businessDate?: string;
+    closedBy?: string;
+    status?: string;
+  }) => Promise<void>;
+
   // Utilities & Notifications
   socketStatus: SocketConnectionState;
   resetDemoData: () => void;
@@ -319,7 +349,9 @@ export function routeRolesFor(
   if (ws === 'waiter') return ['admin', 'manager', 'staff'];
   if (ws === 'qr') return ['admin', 'manager'];
   if (ws === 'owner') {
-    if (ownerTab === 'menu' || ownerTab === 'reviews') return ['admin', 'manager'];
+    if (ownerTab === 'menu' || ownerTab === 'reviews' || ownerTab === 'settlements') {
+      return ['admin', 'manager'];
+    }
     if (ownerTab === 'orders') return ['admin', 'manager', 'staff'];
     return ['admin'];
   }
@@ -338,6 +370,7 @@ export function workspaceToPath(ws: WorkspaceType, ownerTab: OwnerTabType = 'ove
     if (ownerTab === 'orders') return '/admin/orders';
     if (ownerTab === 'menu') return '/admin/foods';
     if (ownerTab === 'reviews') return '/admin/reviews';
+    if (ownerTab === 'settlements') return '/admin/settlements';
     if (ownerTab === 'users') return '/admin/users';
     if (ownerTab === 'settings') return '/admin/settings';
     return '/admin/dashboard';
@@ -423,6 +456,9 @@ function parseLocationRoute(): {
   }
   if (pathname === '/admin/reviews') {
     return { workspace: 'owner', ownerTab: 'reviews', tableParam, isExplicitProtectedUrl: true, pathRoleOverride: ['admin', 'manager'], redirectHomeUrl: null };
+  }
+  if (pathname === '/admin/settlements' || pathname === '/manager/settlements') {
+    return { workspace: 'owner', ownerTab: 'settlements', tableParam, isExplicitProtectedUrl: true, pathRoleOverride: ['admin', 'manager'], redirectHomeUrl: null };
   }
   if (pathname === '/admin/tables') {
     return { workspace: 'qr', ownerTab: 'overview', tableParam, isExplicitProtectedUrl: true, pathRoleOverride: ['admin', 'manager'], redirectHomeUrl: null };
@@ -563,6 +599,20 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const [analyticsData, setAnalyticsData] = useState<AnalyticsResponse | null>(null);
   const [analyticsLoading, setAnalyticsLoading] = useState<boolean>(false);
   const [analyticsVersion, setAnalyticsVersion] = useState<number>(0);
+  const [posStatus, setPosStatus] = useState<PosStatusInfo>({
+    posOpen: true,
+    status: 'OPEN',
+    currentIstDate: '',
+    isCrossedMidnight: false,
+    activeSession: null,
+    lastClosedSession: null,
+    message: 'POS is open and accepting orders.'
+  });
+  const [posDashboard, setPosDashboard] = useState<PosDashboardSummary | null>(null);
+  const [settlementPreview, setSettlementPreview] = useState<PosSettlementPreview | null>(null);
+  const [settlementPreviewLoading, setSettlementPreviewLoading] = useState<boolean>(false);
+  const [settlements, setSettlements] = useState<DailySettlementRecord[]>([]);
+  const [settlementsLoading, setSettlementsLoading] = useState<boolean>(false);
   const [notificationPopup, setNotificationPopup] = useState<NotificationPopup | null>(null);
   const [socketStatus, setSocketStatus] = useState<SocketConnectionState>('disconnected');
   const toastTimerRef = useRef<number | null>(null);
@@ -797,6 +847,8 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setStaffCalls([]);
     setStaffStationData({ liveTickets: [], servedHistory: [], archivedTickets: [] });
     setAnalyticsData(null);
+    setPosDashboard(null);
+    setSettlements([]);
     setFoodReviews([]);
     setPathRoleOverride(null);
     refreshSocketAuthSession();
@@ -996,6 +1048,87 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
     [showToast]
   );
 
+  const loadPosStatus = useCallback(async () => {
+    try {
+      const res = await apiRequest<PosStatusInfo>('/api/pos/status');
+      setPosStatus(res);
+    } catch {
+      // silent background POS sync
+    }
+  }, []);
+
+  const loadPosDashboard = useCallback(async (userOverride?: AuthUser | null) => {
+    const activeUser = userOverride !== undefined ? userOverride : authUserRef.current;
+    if (!activeUser || !['admin', 'manager'].includes(activeUser.role)) {
+      setPosDashboard(null);
+      return;
+    }
+    try {
+      const res = await apiRequest<PosDashboardSummary>('/api/pos/dashboard');
+      setPosDashboard(res);
+      setPosStatus((prev) => ({
+        ...prev,
+        posOpen: res.posOpen,
+        status: res.posOpen ? 'OPEN' : 'CLOSED',
+        currentIstDate: res.currentIstDate,
+        isCrossedMidnight: res.isCrossedMidnight,
+        activeSession: res.posOpen ? res.session : null,
+        lastClosedSession: !res.posOpen ? res.session : prev.lastClosedSession
+      }));
+    } catch {
+      // silent background dashboard sync
+    }
+  }, []);
+
+  const loadSettlementPreview = useCallback(async (): Promise<PosSettlementPreview | null> => {
+    const activeUser = authUserRef.current;
+    if (!activeUser || !['admin', 'manager'].includes(activeUser.role)) return null;
+    setSettlementPreviewLoading(true);
+    try {
+      const res = await apiRequest<PosSettlementPreview>('/api/pos/settlement-preview');
+      setSettlementPreview(res);
+      return res;
+    } catch (err) {
+      const msg = getActionErrorMessage(err, 'Unable to load settlement preview.');
+      if (msg) showToast(msg);
+      return null;
+    } finally {
+      setSettlementPreviewLoading(false);
+    }
+  }, [showToast]);
+
+  const loadSettlements = useCallback(
+    async (filters?: {
+      from?: string;
+      to?: string;
+      businessDate?: string;
+      closedBy?: string;
+      status?: string;
+    }) => {
+      const activeUser = authUserRef.current;
+      if (!activeUser || !['admin', 'manager'].includes(activeUser.role)) return;
+      setSettlementsLoading(true);
+      try {
+        const qs = new URLSearchParams();
+        if (filters?.from) qs.set('from', filters.from);
+        if (filters?.to) qs.set('to', filters.to);
+        if (filters?.businessDate) qs.set('businessDate', filters.businessDate);
+        if (filters?.closedBy) qs.set('closedBy', filters.closedBy);
+        if (filters?.status) qs.set('status', filters.status);
+        const query = qs.toString();
+        const res = await apiRequest<{ settlements: DailySettlementRecord[] }>(
+          `/api/pos/settlements${query ? `?${query}` : ''}`
+        );
+        setSettlements(res.settlements || []);
+      } catch (err) {
+        if (err instanceof ApiError) showToast(err.message);
+      } finally {
+        setSettlementsLoading(false);
+      }
+    },
+    [showToast]
+  );
+
   // Initial hydrate from MongoDB API (runs once per provider mount; never re-fires on table/auth changes)
   useEffect(() => {
     if (hasBootstrappedRef.current) return;
@@ -1005,7 +1138,7 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
     (async () => {
       setMenuLoading(true);
-      const [menuRes, tablesRes, settingsRes, myRatingsRes, meUser] = await Promise.all([
+      const [menuRes, tablesRes, settingsRes, myRatingsRes, posStatusRes, meUser] = await Promise.all([
         apiRequest<{ categories: CategoryInfo[]; items: MenuItem[] }>('/api/menu', {
           signal: controller.signal
         }).catch(() => null),
@@ -1019,11 +1152,17 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
           `/api/ratings/mine?sessionId=${encodeURIComponent(guestSessionId)}`,
           { signal: controller.signal }
         ).catch(() => null),
+        apiRequest<PosStatusInfo>('/api/pos/status', {
+          signal: controller.signal
+        }).catch(() => null),
         refreshAuth(controller.signal)
       ]);
 
       if (!active) return;
       setMenuLoading(false);
+      if (posStatusRes) {
+        setPosStatus(posStatusRes);
+      }
 
       if (!menuRes) {
         showToast('Unable to connect to ADUKKALA backend API. Please verify the backend server is running.');
@@ -1048,6 +1187,9 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (meUser && ['admin', 'manager', 'staff'].includes(meUser.role)) {
         void loadStaffCalls(meUser);
         void loadStaffStationTickets(meUser);
+        if (meUser.role === 'admin' || meUser.role === 'manager') {
+          void loadPosDashboard(meUser);
+        }
       } else if (currentTableRef.current) {
         void loadTableStaffCall(currentTableRef.current);
       }
@@ -1106,6 +1248,7 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
       resubscribeTrackedOrders();
       if (wasSocketDisconnectedRef.current) {
         wasSocketDisconnectedRef.current = false;
+        void loadPosStatus();
         void refreshOrders(authUserRef.current, currentTableRef.current);
         void refreshMenuCatalog();
         if (
@@ -1113,6 +1256,7 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
           (authUserRef.current.role === 'admin' || authUserRef.current.role === 'manager')
         ) {
           void loadFoodReviews();
+          void loadPosDashboard(authUserRef.current);
         }
         if (
           authUserRef.current &&
@@ -1164,6 +1308,9 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
           return upsertOrderRecord(prev, incoming);
         });
         void loadStaffStationTickets(activeUser);
+        if (activeUser?.role === 'admin' || activeUser?.role === 'manager') {
+          void loadPosDashboard(activeUser);
+        }
         return;
       }
 
@@ -1201,6 +1348,9 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setOrders((prev) => upsertOrderRecord(prev, cancelled));
         showToast(`Order #${cancelled.id} cancelled by customer.`);
         void loadStaffStationTickets(activeUser);
+        if (activeUser?.role === 'admin' || activeUser?.role === 'manager') {
+          void loadPosDashboard(activeUser);
+        }
       } else {
         setOrders((prev) => prev.filter((o) => o.id !== cancelled.id));
         setMyOrders((prev) => prev.filter((o) => o.id !== cancelled.id));
@@ -1332,6 +1482,54 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setWebsiteConfig((prev) => ({ ...prev, ...payload.websiteConfig }));
     };
 
+    const onPosClosed = (payload: PosRealtimePayload) => {
+      if (markEventSeen(payload?.eventId)) return;
+      setPosStatus((prev) => ({
+        ...prev,
+        posOpen: false,
+        status: 'CLOSED',
+        currentIstDate: payload.currentIstDate || prev.currentIstDate,
+        isCrossedMidnight: false,
+        activeSession: null,
+        lastClosedSession: payload.session || prev.lastClosedSession,
+        message: payload.message || 'Restaurant ordering is currently closed. Please check back later.'
+      }));
+      if (authUserRef.current && ['admin', 'manager'].includes(authUserRef.current.role)) {
+        void loadPosDashboard(authUserRef.current);
+      } else {
+        showToast('Restaurant ordering is now closed.');
+      }
+    };
+
+    const onPosReopened = (payload: PosRealtimePayload) => {
+      if (markEventSeen(payload?.eventId)) return;
+      setPosStatus((prev) => ({
+        ...prev,
+        posOpen: true,
+        status: 'OPEN',
+        currentIstDate: payload.currentIstDate || prev.currentIstDate,
+        isCrossedMidnight: false,
+        activeSession: payload.session || prev.activeSession,
+        lastClosedSession: null,
+        message: payload.message || 'POS is open and accepting orders.'
+      }));
+      if (authUserRef.current && ['admin', 'manager'].includes(authUserRef.current.role)) {
+        void loadPosDashboard(authUserRef.current);
+      }
+      showToast('POS reopened. Restaurant ordering is now open.');
+    };
+
+    const onSettlementCreated = (payload: SettlementCreatedPayload) => {
+      if (!payload?.settlement || markEventSeen(payload.eventId)) return;
+      if (authUserRef.current && ['admin', 'manager'].includes(authUserRef.current.role)) {
+        setSettlements((prev) => [
+          payload.settlement,
+          ...prev.filter((s) => s.id !== payload.settlement.id)
+        ]);
+        void loadPosDashboard(authUserRef.current);
+      }
+    };
+
     socket.on('connect', onConnect);
     socket.on('disconnect', onDisconnect);
     socket.io.on('reconnect_attempt', onReconnectAttempt);
@@ -1350,6 +1548,11 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
     socket.on('staff_call:created', onStaffCallCreated);
     socket.on('staff_call:updated', onStaffCallUpdated);
     socket.on('staff:tickets_synced', onStaffTicketsSynced);
+    socket.on('pos:closed', onPosClosed);
+    socket.on('pos:reopened', onPosReopened);
+    socket.on('business-session:closed', onPosClosed);
+    socket.on('business-session:opened', onPosReopened);
+    socket.on('settlement:created', onSettlementCreated);
 
     const channel =
       typeof window !== 'undefined' && 'BroadcastChannel' in window
@@ -1405,6 +1608,11 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
       socket.off('staff_call:created', onStaffCallCreated);
       socket.off('staff_call:updated', onStaffCallUpdated);
       socket.off('staff:tickets_synced', onStaffTicketsSynced);
+      socket.off('pos:closed', onPosClosed);
+      socket.off('pos:reopened', onPosReopened);
+      socket.off('business-session:closed', onPosClosed);
+      socket.off('business-session:opened', onPosReopened);
+      socket.off('settlement:created', onSettlementCreated);
       clearInterval(timer);
       channel?.removeEventListener('message', handleBroadcast);
       channel?.close();
@@ -1416,6 +1624,8 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
     authUser,
     activeWorkspace,
     loadFoodReviews,
+    loadPosDashboard,
+    loadPosStatus,
     loadStaffCalls,
     loadStaffStationTickets,
     loadTableStaffCall,
@@ -1459,6 +1669,9 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
     if (['admin', 'manager', 'staff'].includes(user.role)) {
       void loadStaffCalls(user);
       void loadStaffStationTickets(user);
+      if (user.role === 'admin' || user.role === 'manager') {
+        void loadPosDashboard(user);
+      }
     }
 
     // Navigate to intended path if authorized, otherwise user's permitted dashboard/profile
@@ -1610,6 +1823,8 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setStaffCalls([]);
     setStaffStationData({ liveTickets: [], servedHistory: [], archivedTickets: [] });
     setAnalyticsData(null);
+    setPosDashboard(null);
+    setSettlements([]);
     setFoodReviews([]);
     setIntendedPath(null);
     setPathRoleOverride(null);
@@ -1772,6 +1987,10 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   // Pending Order Selection Operations (customers & public guests only)
   const addToCart = (item: MenuItem, qty: number = 1, notes?: string) => {
+    if (!posStatus.posOpen) {
+      showToast('Restaurant ordering is currently closed. Please check back later.');
+      return;
+    }
     if (authUser && ['admin', 'manager', 'staff'].includes(authUser.role)) {
       showToast('Operational accounts cannot place customer food orders. Manage tickets in Staff Station.');
       return;
@@ -2044,6 +2263,11 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
     specialInstructions?: string;
     idempotencyKey?: string;
   } = {}): Promise<PlaceOrderResult> => {
+    if (!posStatus.posOpen) {
+      const msg = 'Restaurant ordering is currently closed. Please check back later.';
+      showToast(msg);
+      return { ok: false, error: msg };
+    }
     if (authUser && ['admin', 'manager', 'staff'].includes(authUser.role)) {
       const msg = 'Operational accounts cannot submit customer food orders.';
       showToast(msg);
@@ -2492,6 +2716,81 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
+  const closePosSession = async (payload: {
+    actualCashCounted: number;
+    closingNotes?: string;
+    allowInFlightOnline?: boolean;
+  }): Promise<{ ok: boolean; settlement?: DailySettlementRecord; error?: string }> => {
+    try {
+      const res = await apiRequest<{
+        ok: boolean;
+        message: string;
+        session: PosStatusInfo['lastClosedSession'];
+        settlement: DailySettlementRecord;
+      }>('/api/pos/close', {
+        method: 'POST',
+        body: JSON.stringify({
+          ...payload,
+          confirmed: true
+        })
+      });
+      setPosStatus((prev) => ({
+        ...prev,
+        posOpen: false,
+        status: 'CLOSED',
+        activeSession: null,
+        lastClosedSession: res.session || prev.lastClosedSession,
+        message: 'Restaurant ordering is currently closed. Please check back later.'
+      }));
+      setSettlements((prev) => [res.settlement, ...prev.filter((s) => s.id !== res.settlement.id)]);
+      void loadPosDashboard();
+      showToast(res.message || 'POS closed and settlement saved.');
+      return { ok: true, settlement: res.settlement };
+    } catch (err) {
+      const msg = getActionErrorMessage(err, 'Unable to close POS session.');
+      return { ok: false, error: msg || undefined };
+    }
+  };
+
+  const reopenPosSession = async (): Promise<{
+    ok: boolean;
+    isNewBusinessDate?: boolean;
+    error?: string;
+  }> => {
+    try {
+      const res = await apiRequest<{
+        ok: boolean;
+        isNewBusinessDate?: boolean;
+        businessDate?: string;
+        message: string;
+        session: PosStatusInfo['activeSession'];
+      }>('/api/pos/reopen', {
+        method: 'POST'
+      });
+      setPosStatus((prev) => ({
+        ...prev,
+        posOpen: true,
+        status: 'OPEN',
+        currentIstDate: res.businessDate || prev.currentIstDate,
+        isCrossedMidnight: false,
+        activeSession: res.session,
+        lastClosedSession: null,
+        message: res.message
+      }));
+      void loadPosDashboard();
+      showToast(
+        res.isNewBusinessDate && res.businessDate
+          ? `POS reopened for new business date ${res.businessDate}.`
+          : res.message || 'POS reopened successfully. You can now accept new orders.'
+      );
+      return { ok: true, isNewBusinessDate: res.isNewBusinessDate };
+    } catch (err) {
+      const msg = getActionErrorMessage(err, 'Unable to reopen POS.');
+      if (msg) showToast(msg);
+      return { ok: false, error: msg || undefined };
+    }
+  };
+
   const resetDemoData = () => {
     localStorage.removeItem(DRAFT_STORAGE_KEY);
     setCart([]);
@@ -2604,6 +2903,18 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
         analyticsLoading,
         analyticsVersion,
         loadAnalytics,
+        posStatus,
+        posDashboard,
+        settlementPreview,
+        settlementPreviewLoading,
+        settlements,
+        settlementsLoading,
+        loadPosStatus,
+        loadPosDashboard,
+        loadSettlementPreview,
+        closePosSession,
+        reopenPosSession,
+        loadSettlements,
         socketStatus,
         resetDemoData,
         toastMessage,

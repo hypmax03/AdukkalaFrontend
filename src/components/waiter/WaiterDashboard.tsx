@@ -33,6 +33,7 @@ export const WaiterDashboard: React.FC = () => {
     acknowledgeStaffCall,
     resolveStaffCall,
     tables,
+    posStatus,
     updateOrderStatus,
     updatePaymentStatus,
     getOrderRemainingSeconds,
@@ -224,6 +225,15 @@ export const WaiterDashboard: React.FC = () => {
             </select>
           </div>
         </div>
+
+        {/* POS Closed Alert for Staff */}
+        {!posStatus.posOpen && (
+          <div className="p-4 rounded-2xl bg-[#20201E] text-[#F7F4EE] border border-[#B69A63]/40 flex flex-wrap items-center justify-between gap-3 text-[14px]">
+            <span>
+              <strong className="text-[#B69A63]">POS Closed:</strong> New customer orders cannot be accepted until Admin or Manager reopens POS. Existing active tickets can still be completed.
+            </span>
+          </div>
+        )}
 
         {/* Live Staff Assistance Calls */}
         {openStaffCalls.length > 0 && (
@@ -574,7 +584,12 @@ export const WaiterDashboard: React.FC = () => {
                         <>
                           <button
                             type="button"
-                            disabled={busyOrderId === order.id}
+                            disabled={busyOrderId === order.id || !posStatus.posOpen}
+                            title={
+                              !posStatus.posOpen
+                                ? 'POS is closed — cannot accept new customer orders'
+                                : undefined
+                            }
                             onClick={() =>
                               void runOrderMutation(order.id, () =>
                                 updateOrderStatus(order.id, 'accepted')

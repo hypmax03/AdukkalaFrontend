@@ -13,6 +13,7 @@ import {
   AlertCircle
 } from 'lucide-react';
 import { PaymentMethodSelector } from './PaymentMethodSelector';
+import { useDemo } from '../../context/DemoContext';
 
 interface CartCheckoutDialogProps {
   open: boolean;
@@ -69,6 +70,8 @@ export const CartCheckoutDialog: React.FC<CartCheckoutDialogProps> = ({
   onSwitchPendingToCounter,
   isSubmitting
 }) => {
+  const { posStatus } = useDemo();
+  const isPosClosed = !posStatus.posOpen;
   const [customerName, setCustomerName] = useState(guestProfile?.name || '');
   const [customerPhone, setCustomerPhone] = useState(guestProfile?.phone || '');
   const [specialInstructions, setSpecialInstructions] = useState('');
@@ -102,6 +105,10 @@ export const CartCheckoutDialog: React.FC<CartCheckoutDialogProps> = ({
 
   const handlePlaceOrder = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isPosClosed) {
+      setSubmitError('Restaurant ordering is currently closed. Please check back later.');
+      return;
+    }
     if (isSubmitting || cart.length === 0) return;
     if (hasOutOfStockItem) {
       setSubmitError('One or more dishes in your cart are Out of Stock. Please remove them to continue.');
@@ -405,6 +412,16 @@ export const CartCheckoutDialog: React.FC<CartCheckoutDialogProps> = ({
             )}
           </div>
 
+          {isPosClosed && (
+            <div
+              role="status"
+              className="mx-4 sm:mx-5 mb-2 p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 flex items-center gap-2.5 text-[13px] sm:text-[14px]"
+            >
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>Restaurant ordering is currently closed. Please check back later.</span>
+            </div>
+          )}
+
           {submitError && (
             <div
               role="alert"
@@ -435,19 +452,21 @@ export const CartCheckoutDialog: React.FC<CartCheckoutDialogProps> = ({
             </button>
             <button
               type="submit"
-              disabled={isSubmitting || cart.length === 0 || hasOutOfStockItem}
+              disabled={isSubmitting || cart.length === 0 || hasOutOfStockItem || isPosClosed}
               className="btn-editorial-primary flex-1 disabled:opacity-40"
             >
               <span>
-                {isSubmitting
-                  ? selectedPaymentMethod === 'RAZORPAY'
-                    ? 'Opening Payment...'
-                    : 'Placing Order...'
-                  : selectedPaymentMethod === 'RAZORPAY'
-                    ? `Pay Online · ₹${cartGrandTotal.toFixed(2)}`
-                    : `Place Order · ₹${cartGrandTotal.toFixed(2)}`}
+                {isPosClosed
+                  ? 'Ordering Closed'
+                  : isSubmitting
+                    ? selectedPaymentMethod === 'RAZORPAY'
+                      ? 'Opening Payment...'
+                      : 'Placing Order...'
+                    : selectedPaymentMethod === 'RAZORPAY'
+                      ? `Pay Online · ₹${cartGrandTotal.toFixed(2)}`
+                      : `Place Order · ₹${cartGrandTotal.toFixed(2)}`}
               </span>
-              {!isSubmitting && <ArrowRight className="w-4 h-4 sm:w-5 sm:h-5" />}
+              {!isSubmitting && !isPosClosed && <ArrowRight className="w-4 h-4 sm:w-5 sm:h-5" />}
             </button>
           </div>
         </form>

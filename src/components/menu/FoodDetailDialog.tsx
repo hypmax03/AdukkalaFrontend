@@ -31,7 +31,7 @@ export const FoodDetailDialog: React.FC<FoodDetailDialogProps> = ({
   onAddToCart,
   onSelectRelated
 }) => {
-  const { authUser, getPermittedRouteForRole, setActiveWorkspace } = useDemo();
+  const { authUser, posStatus, getPermittedRouteForRole, setActiveWorkspace } = useDemo();
   const isOperationsUser = Boolean(
     authUser && ['admin', 'manager', 'staff'].includes(authUser.role)
   );
@@ -333,6 +333,10 @@ export const FoodDetailDialog: React.FC<FoodDetailDialogProps> = ({
               >
                 Open Dashboard
               </button>
+            </div>
+          ) : !posStatus.posOpen ? (
+            <div className="w-full text-center py-2.5 px-4 rounded-xl bg-[#EDE7DC] border border-[#E2DBD0] text-[15px] font-semibold text-[#493528]">
+              Restaurant ordering is currently closed. Please check back later.
             </div>
           ) : item.isAvailable ? (
             <>

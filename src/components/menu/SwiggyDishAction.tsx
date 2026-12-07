@@ -49,7 +49,7 @@ export const SwiggyAddButton: React.FC<SwiggyAddButtonProps> = ({
   floating = false,
   showCustomisable = false
 }) => {
-  const { authUser } = useDemo();
+  const { authUser, posStatus } = useDemo();
   const isOperationsUser = Boolean(
     authUser && ['admin', 'manager', 'staff'].includes(authUser.role)
   );
@@ -68,6 +68,18 @@ export const SwiggyAddButton: React.FC<SwiggyAddButtonProps> = ({
           className={`${pillDimensions} px-3 rounded-xl bg-[#F7F4EE] border border-[#E2DBD0] text-[#77736D] font-medium inline-flex items-center justify-center shadow-sm whitespace-nowrap`}
         >
           {item.isAvailable ? 'Available' : 'Out of Stock'}
+        </div>
+      </div>
+    );
+  }
+
+  if (!posStatus.posOpen) {
+    return (
+      <div className={wrapperClass} onClick={(e) => e.stopPropagation()}>
+        <div
+          className={`${pillDimensions} px-3 rounded-xl bg-[#EDE7DC] border border-[#E2DBD0] text-[#493528] font-semibold inline-flex items-center justify-center shadow-sm whitespace-nowrap`}
+        >
+          Closed
         </div>
       </div>
     );

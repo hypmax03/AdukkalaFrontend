@@ -5,6 +5,8 @@ import { ModalDialog } from '../common/ModalDialog';
 import { BrandLogo } from '../common/BrandLogo';
 import { PaymentManager } from '../payments/PaymentManager';
 import { AnalyticsPanel } from './AnalyticsPanel';
+import { PosClosingModal } from './PosClosingModal';
+import { SettlementHistoryPanel } from './SettlementHistoryPanel';
 import {
   formatPaymentMethodLabel,
   formatPaymentStatusLabel,
@@ -36,7 +38,10 @@ import {
   AlertCircle,
   Phone,
   ChevronDown,
-  History
+  History,
+  FileText,
+  Lock,
+  Power
 } from 'lucide-react';
 
 const DEFAULT_NEW_DISH: Omit<MenuItem, 'id'> = {
@@ -92,6 +97,14 @@ export const OwnerDashboard: React.FC = () => {
     staffCalls,
     acknowledgeStaffCall,
     resolveStaffCall,
+    posStatus,
+    posDashboard,
+    settlementPreview,
+    settlementPreviewLoading,
+    loadPosDashboard,
+    loadSettlementPreview,
+    closePosSession,
+    reopenPosSession,
     showToast
   } = useDemo();
 
@@ -112,6 +125,14 @@ export const OwnerDashboard: React.FC = () => {
   >('all');
   const [orderSearchQuery, setOrderSearchQuery] = useState<string>('');
   const [expandedGuestKey, setExpandedGuestKey] = useState<string | null>(null);
+  const [isPosClosingOpen, setIsPosClosingOpen] = useState<boolean>(false);
+  const [isReopeningPos, setIsReopeningPos] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (authUser && (authUser.role === 'admin' || authUser.role === 'manager')) {
+      void loadPosDashboard();
+    }
+  }, [authUser, orders.length, loadPosDashboard]);
 
   useEffect(() => {
     if (activeTab === 'users' && authUser?.role === 'admin') {
@@ -374,12 +395,26 @@ export const OwnerDashboard: React.FC = () => {
     },
     { id: 'users', label: 'Team & Users', icon: <ShieldCheck className="w-5 h-5" />, roles: ['admin'] },
     { id: 'payments', label: 'Payments', icon: <CreditCard className="w-5 h-5" />, roles: ['admin'] },
+    { id: 'settlements', label: 'Settlement History', icon: <FileText className="w-5 h-5" />, roles: ['admin', 'manager'] },
     { id: 'analytics', label: 'Analytics', icon: <BarChart3 className="w-5 h-5" />, roles: ['admin'] },
     { id: 'settings', label: 'Settings', icon: <Settings className="w-5 h-5" />, roles: ['admin'] }
   ];
 
   const userRole = authUser?.role || 'staff';
   const navItems = allNavItems.filter((item) => item.roles.includes(userRole));
+  const canManagePos = userRole === 'admin' || userRole === 'manager';
+
+  const handleOpenClosePos = async () => {
+    setIsPosClosingOpen(true);
+    await loadSettlementPreview();
+  };
+
+  const handleReopenPos = async () => {
+    if (isReopeningPos) return;
+    setIsReopeningPos(true);
+    await reopenPosSession();
+    setIsReopeningPos(false);
+  };
 
   return (
     <div className="min-h-screen lg:h-[calc(100vh-72px)] lg:overflow-hidden bg-[#F7F4EE] text-[#20201E] flex flex-col lg:flex-row">
@@ -466,59 +501,150 @@ export const OwnerDashboard: React.FC = () => {
       {/* Main Content Area (scrolls independently on desktop) */}
       <div className="flex-1 lg:h-full lg:overflow-y-auto px-5 py-8 md:px-8 lg:px-12 lg:py-12 min-w-0">
         <div className="max-w-7xl mx-auto space-y-10">
-          {/* TAB 1: OVERVIEW */}
+          {/* TAB 1: OVERVIEW (Today's Active Business Session Dashboard) */}
           {activeTab === 'overview' && (
-            <div className="space-y-10">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="space-y-8">
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
                 <div className="space-y-1.5">
-                  <div className="type-eyebrow text-[#596B45]">Executive Summary</div>
-                  <h1 className="type-section text-[#20201E]">Operations Overview</h1>
+                  <div className="type-eyebrow text-[#596B45]">
+                    Today’s Business Session · {posStatus.activeSession?.businessDate || posStatus.currentIstDate || 'IST'}
+                  </div>
+                  <h1 className="type-section text-[#20201E]">Today’s POS Dashboard</h1>
                 </div>
-                <div className="inline-flex items-center gap-2.5 text-[15px] bg-white border border-[#E2DBD0] px-5 py-3 rounded-xl text-[#77736D] self-start sm:self-auto">
-                  <span className="w-2.5 h-2.5 rounded-full bg-[#596B45]" />
-                  <span>Real-Time Kitchen Sync</span>
-                </div>
+
+                {canManagePos && (
+                  <div className="flex flex-wrap items-center gap-3 self-start lg:self-auto">
+                    <span
+                      className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-[13px] font-bold uppercase border ${
+                        posStatus.posOpen
+                          ? 'bg-[#596B45]/12 text-[#596B45] border-[#596B45]/30'
+                          : 'bg-rose-50 text-rose-800 border-rose-200'
+                      }`}
+                    >
+                      <span
+                        className={`w-2 h-2 rounded-full ${
+                          posStatus.posOpen ? 'bg-[#596B45]' : 'bg-rose-600'
+                        }`}
+                      />
+                      <span>
+                        {posStatus.posOpen
+                          ? `POS OPEN · ${posStatus.activeSession?.sessionCode || ''}`
+                          : 'POS CLOSED'}
+                      </span>
+                    </span>
+
+                    {posStatus.posOpen ? (
+                      <button
+                        type="button"
+                        onClick={() => void handleOpenClosePos()}
+                        className="btn-editorial-primary bg-[#20201E] hover:bg-[#493528]"
+                      >
+                        <Lock className="w-4 h-4 text-[#B69A63]" />
+                        <span>Close POS &amp; Get Settlement</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={isReopeningPos}
+                        onClick={() => void handleReopenPos()}
+                        className="btn-editorial-primary disabled:opacity-50"
+                      >
+                        <Power className="w-4 h-4" />
+                        <span>{isReopeningPos ? 'Reopening POS...' : 'Reopen POS'}</span>
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-6">
+              {posStatus.isCrossedMidnight && (
+                <div className="p-4 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-[14px] flex flex-wrap items-center justify-between gap-3">
+                  <span>
+                    <strong>Midnight Crossed:</strong> Active session belongs to{' '}
+                    <span className="font-mono">{posStatus.activeSession?.businessDate}</span> (today is{' '}
+                    <span className="font-mono">{posStatus.currentIstDate}</span>). Please run Close POS &amp; Get Settlement, then Reopen POS for today.
+                  </span>
+                </div>
+              )}
+
+              {!posStatus.posOpen && (
+                <div className="p-4 rounded-xl bg-[#20201E] text-[#F7F4EE] border border-[#B69A63]/40 text-[14px] flex flex-wrap items-center justify-between gap-3">
+                  <span>
+                    <strong>POS Is Closed:</strong> New customer ordering and payment initiation are paused. Reopen POS to start{' '}
+                    <span className="font-mono text-[#B69A63]">{posStatus.currentIstDate}</span> session.
+                  </span>
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
                 <div className="editorial-card bg-white">
-                  <div className="text-[15px] font-medium text-[#77736D]">Collected Revenue</div>
+                  <div className="text-[14px] font-medium text-[#77736D]">Today’s Collected Revenue</div>
                   <div className="text-3xl font-mono font-semibold text-[#20201E] mt-2">
-                    ₹{totalCollectedRevenue.toFixed(0)}
+                    ₹{(posDashboard ? posDashboard.todayRevenue : totalCollectedRevenue).toFixed(2)}
                   </div>
-                  <div className="text-[14px] text-[#596B45] font-medium mt-1.5">
-                    {paidOrders.length} settled bills · Avg ₹{avgOrderValue.toFixed(0)}
+                  <div className="text-[13px] text-[#596B45] font-medium mt-1.5">
+                    {posDashboard
+                      ? `Net Sales ₹${posDashboard.netSales.toFixed(2)}`
+                      : `${paidOrders.length} settled bills`}
                   </div>
                 </div>
 
                 <div className="editorial-card bg-white">
-                  <div className="text-[15px] font-medium text-[#77736D]">Total Orders</div>
+                  <div className="text-[14px] font-medium text-[#77736D]">Today’s Total Orders</div>
                   <div className="text-3xl font-mono font-semibold text-[#20201E] mt-2">
-                    {totalOrdersCount}
+                    {posDashboard ? posDashboard.todayOrders : totalOrdersCount}
                   </div>
-                  <div className="text-[14px] text-[#77736D] mt-1.5">
-                    {activeTablesCount} of {tables.length} tables occupied
+                  <div className="text-[13px] text-[#77736D] mt-1.5">
+                    {posDashboard
+                      ? `${posDashboard.orderSummary.completedOrders} served · ${posDashboard.orderSummary.cancelledOrders} cancelled`
+                      : `${activeTablesCount} of ${tables.length} tables occupied`}
                   </div>
                 </div>
 
                 <div className="editorial-card bg-white">
-                  <div className="text-[15px] font-medium text-[#77736D]">Unpaid / In Dining</div>
-                  <div className="text-3xl font-mono font-semibold text-amber-700 mt-2">
-                    ₹{totalUnpaidRevenue.toFixed(0)}
+                  <div className="text-[14px] font-medium text-[#77736D]">Cash / Counter Paid</div>
+                  <div className="text-3xl font-mono font-semibold text-[#493528] mt-2">
+                    ₹{(posDashboard ? posDashboard.cashSummary.expectedCashCollections : 0).toFixed(2)}
                   </div>
-                  <div className="text-[14px] text-amber-800 mt-1.5">
-                    {unpaidOrders.length} tables pending
+                  <div className="text-[13px] text-[#77736D] mt-1.5">
+                    Counter ₹{(posDashboard ? posDashboard.cashSummary.payAtCounterCollections : 0).toFixed(0)} · Cash ₹{(posDashboard ? posDashboard.cashSummary.directCashCollections : 0).toFixed(0)}
                   </div>
                 </div>
 
                 <div className="editorial-card bg-[#171715] text-[#F7F4EE]">
-                  <div className="text-[15px] font-medium text-[#B6B0A6]">Menu Availability</div>
+                  <div className="text-[14px] font-medium text-[#B6B0A6]">Online Collections</div>
                   <div className="text-3xl font-mono font-semibold text-[#B69A63] mt-2">
-                    {menuItems.filter((m) => m.isAvailable).length} / {menuItems.length}
+                    ₹{(posDashboard ? posDashboard.onlineSummary.netOnlineCollections : 0).toFixed(2)}
                   </div>
-                  <div className="text-[14px] text-[#B6B0A6] mt-1.5">Dishes in stock</div>
+                  <div className="text-[13px] text-[#B6B0A6] mt-1.5">
+                    {posDashboard ? posDashboard.onlineSummary.verifiedOnlineCount : 0} verified captures
+                  </div>
                 </div>
               </div>
+
+              {posDashboard && (
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3.5 text-[13px]">
+                  {[
+                    { label: 'Pending', val: posDashboard.orderSummary.pendingOrders },
+                    { label: 'Accepted', val: posDashboard.orderSummary.acceptedOrders },
+                    { label: 'Preparing', val: posDashboard.orderSummary.preparingOrders },
+                    { label: 'Completed', val: posDashboard.orderSummary.completedOrders },
+                    { label: 'Cancelled', val: posDashboard.orderSummary.cancelledOrders },
+                    { label: 'Refunds', val: `₹${posDashboard.refunds.toFixed(2)}` },
+                    { label: 'Discounts', val: `₹${posDashboard.discounts.toFixed(2)}` },
+                    { label: 'Outstanding', val: `₹${posDashboard.outstandingPayments.toFixed(2)}` }
+                  ].map((stat) => (
+                    <div key={stat.label} className="p-3.5 rounded-xl bg-white border border-[#E2DBD0]">
+                      <div className="text-[11px] uppercase tracking-wider text-[#77736D]">
+                        {stat.label}
+                      </div>
+                      <div className="font-mono text-xl font-semibold text-[#20201E] mt-1">
+                        {stat.val}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
 
               <div className="bg-white rounded-2xl border border-[#E2DBD0] overflow-hidden">
                 <div className="p-6 sm:p-8 border-b border-[#E2DBD0] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -801,7 +927,30 @@ export const OwnerDashboard: React.FC = () => {
                     </p>
                   </div>
 
-                  <div className="inline-flex p-1.5 rounded-2xl bg-[#EDE7DC] border border-[#E2DBD0] self-start lg:self-auto gap-1">
+                  <div className="flex flex-wrap items-center gap-3 self-start lg:self-auto">
+                    {canManagePos &&
+                      (posStatus.posOpen ? (
+                        <button
+                          type="button"
+                          onClick={() => void handleOpenClosePos()}
+                          className="px-4 py-2.5 rounded-xl bg-[#20201E] hover:bg-[#493528] text-[#F7F4EE] text-[13px] font-semibold inline-flex items-center gap-2 transition-colors"
+                        >
+                          <Lock className="w-4 h-4 text-[#B69A63]" />
+                          <span>Close POS &amp; Get Settlement</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={isReopeningPos}
+                          onClick={() => void handleReopenPos()}
+                          className="px-4 py-2.5 rounded-xl bg-[#596B45] hover:bg-[#495A37] text-[#F7F4EE] text-[13px] font-semibold inline-flex items-center gap-2 transition-colors disabled:opacity-50"
+                        >
+                          <Power className="w-4 h-4" />
+                          <span>{isReopeningPos ? 'Reopening...' : 'Reopen POS'}</span>
+                        </button>
+                      ))}
+
+                    <div className="inline-flex p-1.5 rounded-2xl bg-[#EDE7DC] border border-[#E2DBD0] gap-1">
                     <button
                       type="button"
                       onClick={() => setOrderSectionTab('active')}
@@ -826,6 +975,7 @@ export const OwnerDashboard: React.FC = () => {
                       <History className="w-4 h-4" />
                       <span>Order History ({historyOrders.length})</span>
                     </button>
+                    </div>
                   </div>
                 </div>
 
@@ -1569,6 +1719,9 @@ export const OwnerDashboard: React.FC = () => {
           {/* TAB 5: PAYMENTS */}
           {activeTab === 'payments' && <PaymentManager embedded />}
 
+          {/* TAB: SETTLEMENT HISTORY */}
+          {activeTab === 'settlements' && canManagePos && <SettlementHistoryPanel />}
+
           {/* TAB 6: ANALYTICS (Real MongoDB Charts) */}
           {activeTab === 'analytics' && <AnalyticsPanel />}
 
@@ -2285,6 +2438,20 @@ export const OwnerDashboard: React.FC = () => {
           </form>
         </div>
       </ModalDialog>
+
+      <PosClosingModal
+        open={isPosClosingOpen}
+        preview={settlementPreview}
+        loadingPreview={settlementPreviewLoading}
+        onClose={() => setIsPosClosingOpen(false)}
+        onConfirmClose={async (payload) => {
+          const res = await closePosSession(payload);
+          if (res.ok) {
+            setIsPosClosingOpen(false);
+          }
+          return { ok: res.ok, error: res.error };
+        }}
+      />
     </div>
   );
 };
