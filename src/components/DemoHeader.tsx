@@ -525,20 +525,20 @@ export const DemoHeader: React.FC = () => {
               {/* Mobile Search Trigger Icon (< 640px) */}
               <button
                 type="button"
-                onClick={() => (searchOpen ? handleCloseSearch() : setSearchOpen(true))}
+                onClick={() => {
+                  if (searchOpen) {
+                    mobileSearchInputRef.current?.focus();
+                    setSuggestionsOpen(true);
+                  } else {
+                    setSearchOpen(true);
+                    setSuggestionsOpen(true);
+                  }
+                }}
                 aria-expanded={searchOpen}
-                aria-label={searchOpen ? 'Close menu search' : 'Search menu'}
-                className={`sm:hidden p-2 rounded-xl border transition-colors ${
-                  searchOpen || requestedSearchQuery
-                    ? 'bg-[#596B45] border-[#596B45] text-[#F7F4EE]'
-                    : 'bg-white/[0.07] hover:bg-white/[0.14] border-white/15 text-[#F7F4EE]'
-                }`}
+                aria-label="Search menu"
+                className="sm:hidden p-2 rounded-xl border transition-colors bg-white/[0.07] hover:bg-white/[0.14] border-white/15 text-[#F7F4EE]"
               >
-                {searchOpen ? (
-                  <X className="w-4 h-4" />
-                ) : (
-                  <Search className="w-4 h-4 text-[#B69A63]" />
-                )}
+                <Search className="w-4 h-4 text-[#B69A63]" />
               </button>
 
               {/* Tablet & Desktop Expandable Search (>= 640px) */}
