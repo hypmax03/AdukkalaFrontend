@@ -12,7 +12,8 @@ import {
   Sparkles,
   ChevronDown,
   ChevronUp,
-  SlidersHorizontal
+  SlidersHorizontal,
+  X
 } from 'lucide-react';
 
 interface MobileHomeStorefrontProps {
@@ -25,6 +26,7 @@ interface MobileHomeStorefrontProps {
   batchSize: number;
   extraShown: number;
   onSelectCategory: (cat: string) => void;
+  onClearCategory: () => void;
   onSelectDietary: (diet: DietaryFilterType) => void;
   onResetFilters: () => void;
   onViewMore: () => void;
@@ -43,6 +45,7 @@ export const MobileHomeStorefront: React.FC<MobileHomeStorefrontProps> = ({
   batchSize,
   extraShown,
   onSelectCategory,
+  onClearCategory,
   onSelectDietary,
   onResetFilters,
   onViewMore,
@@ -93,7 +96,24 @@ export const MobileHomeStorefront: React.FC<MobileHomeStorefrontProps> = ({
       {/* 1. Categories Heading (Left) + Veg / Non-Veg Filter (Right) on Same Row */}
       <section className="space-y-3">
         <div className="flex items-center justify-between gap-3 border-b border-[#E2DBD0] pb-2">
-          <h2 className="font-display text-[18px] font-semibold text-[#20201E]">Categories</h2>
+          <div className="flex items-center gap-2 min-w-0">
+            <h2 className="font-display text-[18px] font-semibold text-[#20201E] shrink-0">
+              Categories
+            </h2>
+            {selectedCategory !== 'All' && !selectedCollectionTitle && (
+              <span className="inline-flex items-center gap-1 pl-2 pr-1 py-0.5 rounded-full bg-[#596B45]/12 border border-[#596B45]/35 text-[11px] font-semibold text-[#20201E] max-w-[140px]">
+                <span className="truncate">{selectedCategory}</span>
+                <button
+                  type="button"
+                  onClick={onClearCategory}
+                  aria-label={`Clear ${selectedCategory} category`}
+                  className="w-5 h-5 rounded-full inline-flex items-center justify-center shrink-0 text-[#493528] active:bg-[#596B45] active:text-[#F7F4EE] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#596B45]"
+                >
+                  <X className="w-3 h-3" aria-hidden="true" />
+                </button>
+              </span>
+            )}
+          </div>
 
           <div
             role="group"
@@ -177,13 +197,25 @@ export const MobileHomeStorefront: React.FC<MobileHomeStorefrontProps> = ({
           className="space-y-4"
         >
           <div className="flex items-center justify-between gap-2 border-b border-[#E2DBD0] pb-2">
-            <h2
-              id={selectedCategory !== 'All' ? `cat-${selectedCategory}` : undefined}
-              className="font-display text-[18px] font-semibold text-[#20201E]"
-            >
-              {selectedCollectionTitle ||
-                (selectedCategory !== 'All' ? selectedCategory : 'Menu Selection')}
-            </h2>
+            <div className="flex items-center gap-2 min-w-0">
+              <h2
+                id={selectedCategory !== 'All' ? `cat-${selectedCategory}` : undefined}
+                className="font-display text-[18px] font-semibold text-[#20201E] truncate"
+              >
+                {selectedCollectionTitle ||
+                  (selectedCategory !== 'All' ? selectedCategory : 'Menu Selection')}
+              </h2>
+              {selectedCategory !== 'All' && !selectedCollectionTitle && (
+                <button
+                  type="button"
+                  onClick={onClearCategory}
+                  aria-label={`Clear ${selectedCategory} category`}
+                  className="w-7 h-7 rounded-full inline-flex items-center justify-center shrink-0 bg-[#EDE7DC] border border-[#E2DBD0] text-[#493528] active:bg-[#596B45] active:text-[#F7F4EE] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#596B45]"
+                >
+                  <X className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              )}
+            </div>
             <span className="text-[11px] uppercase tracking-[0.12em] text-[#77736D] font-medium">
               {isSearching
                 ? `${filteredItems.length} ${filteredItems.length === 1 ? 'Match' : 'Matches'}`

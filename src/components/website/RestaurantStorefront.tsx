@@ -34,7 +34,8 @@ import {
   ChevronRight,
   ChevronDown,
   ChevronUp,
-  SlidersHorizontal
+  SlidersHorizontal,
+  X
 } from 'lucide-react';
 
 function getResponsiveBatchSize(): number {
@@ -191,6 +192,12 @@ export const RestaurantStorefront: React.FC<RestaurantStorefrontProps> = ({
   const handleSelectCategory = (cat: string) => {
     setRequestedCollection(null);
     setRequestedMenuCategory(cat === 'All' ? null : cat);
+    setExtraShownBySection({});
+  };
+
+  const handleClearCategory = () => {
+    setRequestedCollection(null);
+    setRequestedMenuCategory(null);
     setExtraShownBySection({});
   };
 
@@ -584,6 +591,7 @@ export const RestaurantStorefront: React.FC<RestaurantStorefrontProps> = ({
         batchSize={batchSize}
         extraShown={extraShownBySection['mobile-filtered'] || 0}
         onSelectCategory={handleSelectCategory}
+        onClearCategory={handleClearCategory}
         onSelectDietary={handleSelectDietary}
         onResetFilters={handleResetFilters}
         onViewMore={() => handleViewMore('mobile-filtered')}
@@ -724,9 +732,25 @@ export const RestaurantStorefront: React.FC<RestaurantStorefrontProps> = ({
               {/* Categories Heading (Left) + Veg / Non-Veg Filter (Right) on Same Row */}
               <div className="pt-4 border-t border-[#E2DBD0]/80 space-y-4">
                 <div className="flex items-center justify-between gap-4 border-b border-[#E2DBD0] pb-2.5">
-                  <h2 className="font-display text-[20px] font-semibold text-[#20201E]">
-                    Categories
-                  </h2>
+                  <div className="flex items-center gap-2.5 flex-wrap">
+                    <h2 className="font-display text-[20px] font-semibold text-[#20201E]">
+                      Categories
+                    </h2>
+                    {selectedCategory !== 'All' && !selectedCollection && (
+                      <span className="inline-flex items-center gap-1.5 pl-2.5 pr-1 py-0.5 rounded-full bg-[#596B45]/12 border border-[#596B45]/35 text-[12px] font-semibold text-[#20201E]">
+                        <span>{selectedCategory}</span>
+                        <button
+                          type="button"
+                          onClick={handleClearCategory}
+                          aria-label={`Clear ${selectedCategory} category`}
+                          title="Clear selected category"
+                          className="w-5 h-5 rounded-full inline-flex items-center justify-center text-[#493528] hover:bg-[#596B45] hover:text-[#F7F4EE] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#596B45] transition-colors"
+                        >
+                          <X className="w-3 h-3" aria-hidden="true" />
+                        </button>
+                      </span>
+                    )}
+                  </div>
 
                   <div
                     role="group"
@@ -783,28 +807,43 @@ export const RestaurantStorefront: React.FC<RestaurantStorefrontProps> = ({
                   {displayCategories.map((cat) => {
                     const active = selectedCategory === cat.value && !selectedCollection;
                     return (
-                      <button
+                      <div
                         key={cat.value}
-                        type="button"
-                        onClick={() => handleSelectCategory(active ? 'All' : cat.value)}
-                        className={`flex items-center gap-2.5 p-2 rounded-xl border text-left transition-colors ${
+                        className={`flex items-center rounded-xl border transition-colors ${
                           active
                             ? 'border-[#596B45] bg-[#596B45]/10 text-[#20201E]'
                             : 'border-[#E2DBD0] bg-[#F7F4EE]/70 hover:bg-[#EDE7DC]/70 text-[#20201E]'
                         }`}
                       >
-                        <img
-                          src={cat.bannerImage}
-                          alt={cat.label}
-                          width={800}
-                          height={600}
-                          loading="lazy"
-                          className="w-9 h-9 rounded-lg object-cover shrink-0 bg-[#EDE7DC]"
-                        />
-                        <span className="text-[13px] font-semibold leading-tight truncate">
-                          {cat.label}
-                        </span>
-                      </button>
+                        <button
+                          type="button"
+                          onClick={() => handleSelectCategory(active ? 'All' : cat.value)}
+                          className="flex-1 min-w-0 flex items-center gap-2.5 p-2 text-left rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-[#596B45]"
+                        >
+                          <img
+                            src={cat.bannerImage}
+                            alt={cat.label}
+                            width={800}
+                            height={600}
+                            loading="lazy"
+                            className="w-9 h-9 rounded-lg object-cover shrink-0 bg-[#EDE7DC]"
+                          />
+                          <span className="text-[13px] font-semibold leading-tight truncate">
+                            {cat.label}
+                          </span>
+                        </button>
+                        {active && (
+                          <button
+                            type="button"
+                            onClick={handleClearCategory}
+                            aria-label={`Clear ${cat.label} category`}
+                            title="Clear category"
+                            className="mr-1.5 w-6 h-6 rounded-full inline-flex items-center justify-center shrink-0 text-[#493528] hover:bg-[#596B45] hover:text-[#F7F4EE] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#596B45] transition-colors"
+                          >
+                            <X className="w-3.5 h-3.5" aria-hidden="true" />
+                          </button>
+                        )}
+                      </div>
                     );
                   })}
                 </div>
@@ -866,12 +905,25 @@ export const RestaurantStorefront: React.FC<RestaurantStorefrontProps> = ({
                         aria-labelledby={`cat-${categoryName}`}
                       >
                         <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-[#E2DBD0] pb-2.5 mb-4 lg:mb-5">
-                          <h2
-                            id={`cat-${categoryName}`}
-                            className="font-display text-[24px] lg:text-[28px] font-semibold tracking-tight text-[#20201E]"
-                          >
-                            {categoryName}
-                          </h2>
+                          <div className="flex items-center gap-2.5">
+                            <h2
+                              id={`cat-${categoryName}`}
+                              className="font-display text-[24px] lg:text-[28px] font-semibold tracking-tight text-[#20201E]"
+                            >
+                              {categoryName}
+                            </h2>
+                            {selectedCategory === categoryName && !selectedCollection && (
+                              <button
+                                type="button"
+                                onClick={handleClearCategory}
+                                aria-label={`Clear ${categoryName} category`}
+                                title="Clear selected category"
+                                className="w-7 h-7 rounded-full inline-flex items-center justify-center bg-[#EDE7DC] border border-[#E2DBD0] text-[#493528] hover:bg-[#596B45] hover:border-[#596B45] hover:text-[#F7F4EE] focus:outline-none focus-visible:ring-2 focus-visible:ring-[#596B45] transition-colors"
+                              >
+                                <X className="w-3.5 h-3.5" aria-hidden="true" />
+                              </button>
+                            )}
+                          </div>
                           <span className="text-[12px] uppercase tracking-[0.12em] text-[#77736D] font-medium">
                             {isSearching
                               ? `${items.length} ${items.length === 1 ? 'Match' : 'Matches'}`

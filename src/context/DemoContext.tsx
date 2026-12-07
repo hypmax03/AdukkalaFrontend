@@ -318,6 +318,35 @@ const DemoContext = createContext<DemoContextType | undefined>(undefined);
 
 const DRAFT_STORAGE_KEY = 'adukkala_draft_v2';
 const GUEST_SESSION_KEY = 'adukkala_guest_session_v1';
+const GUEST_ORDER_TOKENS_KEY = 'adukkala_guest_order_tokens_v1';
+
+function loadGuestOrderTokens(): Record<string, string> {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = localStorage.getItem(GUEST_ORDER_TOKENS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const clean: Record<string, string> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (typeof k === 'string' && typeof v === 'string' && k.trim() && v.trim()) {
+        clean[k.trim()] = v.trim();
+      }
+    }
+    return clean;
+  } catch {
+    return {};
+  }
+}
+
+function persistGuestOrderTokens(map: Record<string, string>): void {
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(GUEST_ORDER_TOKENS_KEY, JSON.stringify(map));
+  } catch {
+    // ignore storage quota errors
+  }
+}
 
 function getOrCreateGuestSessionId(): string {
   if (typeof window === 'undefined') return 'server-session';
@@ -636,6 +665,7 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
   const authUserRef = useRef<AuthUser | null>(null);
   const currentTableRef = useRef<string>('');
   const activeOrderIdRef = useRef<string | null>(null);
+  const guestOrderTokensRef = useRef<Record<string, string>>(loadGuestOrderTokens());
 
   useEffect(() => {
     authUserRef.current = authUser;
@@ -901,9 +931,8 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
   );
 
   const refreshOrders = useCallback(
-    async (userOverride?: AuthUser | null, tableOverride?: string) => {
+    async (userOverride?: AuthUser | null, _tableOverride?: string) => {
       const activeUser = userOverride !== undefined ? userOverride : authUser;
-      const activeTable = (tableOverride !== undefined ? tableOverride : currentTable).trim();
 
       ordersAbortRef.current?.abort();
       const controller = new AbortController();
@@ -918,17 +947,33 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
           const list = data.orders || [];
           syncServerClockFromOrders(list);
           setOrders(list);
-        } else if (activeTable) {
-          const data = await apiRequest<{ orders: Order[] }>(
-            `/api/orders/table/${encodeURIComponent(activeTable)}`,
-            { signal: controller.signal }
-          );
-          const rawList = (data.orders || []).filter((o) => o.status !== 'CANCELLED');
-          syncServerClockFromOrders(rawList);
-          const serverNowMs = Date.now() + serverClockOffsetRef.current;
-          setOrders(rawList.filter((o) => isOrderWithinCustomerWindow(o, serverNowMs)));
         } else {
-          setOrders([]);
+          // Track ONLY orders explicitly held by this guest browser session (verified via cryptographic token)
+          const creds = Object.entries(guestOrderTokensRef.current).map(([orderId, token]) => ({
+            orderId,
+            token
+          }));
+          if (creds.length > 0) {
+            const data = await apiRequest<{ orders: Order[] }>('/api/orders/guest-track', {
+              method: 'POST',
+              body: JSON.stringify({ credentials: creds }),
+              signal: controller.signal
+            });
+            const rawList = (data.orders || []).filter((o) => o.status !== 'CANCELLED');
+            syncServerClockFromOrders(rawList);
+            const serverNowMs = Date.now() + serverClockOffsetRef.current;
+            const visible = rawList.filter((o) => isOrderWithinCustomerWindow(o, serverNowMs));
+            const validIds = new Set(visible.map((o) => o.id));
+            const nextTokens: Record<string, string> = {};
+            for (const [k, v] of Object.entries(guestOrderTokensRef.current)) {
+              if (validIds.has(k)) nextTokens[k] = v;
+            }
+            guestOrderTokensRef.current = nextTokens;
+            persistGuestOrderTokens(nextTokens);
+            setOrders(visible);
+          } else {
+            setOrders([]);
+          }
         }
         if (activeUser) {
           await refreshMyOrders(activeUser, controller.signal);
@@ -946,7 +991,7 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
       }
     },
-    [authUser, currentTable, handleSessionExpired, refreshMyOrders, syncServerClockFromOrders]
+    [authUser, handleSessionExpired, refreshMyOrders, syncServerClockFromOrders]
   );
 
   const fetchPaginatedOrders = useCallback(
@@ -1296,7 +1341,7 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const combined = [...orders, ...myOrders];
     for (const ord of combined) {
       if (ord.id && ord.status !== 'CANCELLED') {
-        subscribeToOrderRoom(ord.id, ord.publicToken);
+        subscribeToOrderRoom(ord.id, ord.publicToken || guestOrderTokensRef.current[ord.id]);
       }
     }
   }, [orders, myOrders]);
@@ -1406,9 +1451,9 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (incoming.status !== 'CANCELLED' && isOrderWithinCustomerWindow(incoming, serverNowMs)) {
         setOrders((prev) => {
           const relevant =
-            incoming.tableNumber === currentTableRef.current ||
             prev.some((o) => o.id === incoming.id) ||
-            activeOrderIdRef.current === incoming.id;
+            activeOrderIdRef.current === incoming.id ||
+            Boolean(guestOrderTokensRef.current[incoming.id]);
           return relevant ? upsertOrderRecord(prev, incoming) : prev;
         });
         if (activeUser) {
@@ -2303,24 +2348,36 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
       if (typeof savedOrder.serverNow === 'number') {
         serverClockOffsetRef.current = savedOrder.serverNow - Date.now();
       }
+      if (savedOrder.publicToken) {
+        guestOrderTokensRef.current = {
+          ...guestOrderTokensRef.current,
+          [savedOrder.id]: savedOrder.publicToken
+        };
+        persistGuestOrderTokens(guestOrderTokensRef.current);
+      }
+      const resolvedGuestToken =
+        savedOrder.publicToken || guestOrderTokensRef.current[savedOrder.id];
+      const normalizedSaved = resolvedGuestToken
+        ? { ...savedOrder, publicToken: resolvedGuestToken }
+        : savedOrder;
       setOrders((prev) => {
-        const filtered = prev.filter((o) => o.id !== savedOrder.id);
-        return [savedOrder, ...filtered];
+        const filtered = prev.filter((o) => o.id !== normalizedSaved.id);
+        return [normalizedSaved, ...filtered];
       });
       if (authUser) {
         setMyOrders((prev) => {
-          const filtered = prev.filter((o) => o.id !== savedOrder.id);
-          return [savedOrder, ...filtered];
+          const filtered = prev.filter((o) => o.id !== normalizedSaved.id);
+          return [normalizedSaved, ...filtered];
         });
       }
-      setActiveOrderId(savedOrder.id);
-      const tId = tableForOrder || savedOrder.tableNumber;
+      setActiveOrderId(normalizedSaved.id);
+      const tId = tableForOrder || normalizedSaved.tableNumber;
       if (tId) {
         setTables((prev) =>
-          prev.map((t) => (t.id === tId ? { ...t, currentOrderId: savedOrder.id } : t))
+          prev.map((t) => (t.id === tId ? { ...t, currentOrderId: normalizedSaved.id } : t))
         );
       }
-      subscribeToOrderRoom(savedOrder.id, savedOrder.publicToken);
+      subscribeToOrderRoom(normalizedSaved.id, resolvedGuestToken);
       notifyOrderSync();
     },
     [authUser, notifyOrderSync]
@@ -2419,6 +2476,7 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const initiateRazorpayPayment = async (orderId: string, token?: string): Promise<RazorpayInitResult> => {
     try {
+      const resolvedToken = token || guestOrderTokensRef.current[orderId];
       const data = await apiRequest<{
         keyId: string;
         razorpayOrderId: string;
@@ -2427,7 +2485,7 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
         order: Order;
       }>(`/api/orders/${encodeURIComponent(orderId)}/payment/razorpay`, {
         method: 'POST',
-        body: JSON.stringify({ token })
+        body: JSON.stringify({ token: resolvedToken })
       });
       syncSavedOrder(data.order);
       return {
@@ -2454,11 +2512,12 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   ): Promise<PlaceOrderResult> => {
     try {
+      const resolvedToken = payload.token || guestOrderTokensRef.current[orderId];
       const data = await apiRequest<{ ok: boolean; verified: boolean; deduplicated?: boolean; order: Order }>(
         `/api/orders/${encodeURIComponent(orderId)}/payment/verify`,
         {
           method: 'POST',
-          body: JSON.stringify(payload)
+          body: JSON.stringify({ ...payload, token: resolvedToken })
         }
       );
       syncSavedOrder(data.order);
@@ -2476,11 +2535,12 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
     reason?: string
   ): Promise<PlaceOrderResult> => {
     try {
+      const resolvedToken = token || guestOrderTokensRef.current[orderId];
       const data = await apiRequest<{ ok: boolean; order: Order }>(
         `/api/orders/${encodeURIComponent(orderId)}/payment/failure`,
         {
           method: 'POST',
-          body: JSON.stringify({ token, reason })
+          body: JSON.stringify({ token: resolvedToken, reason })
         }
       );
       syncSavedOrder(data.order);
@@ -2493,11 +2553,12 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const switchOrderToCounter = async (orderId: string, token?: string): Promise<PlaceOrderResult> => {
     try {
+      const resolvedToken = token || guestOrderTokensRef.current[orderId];
       const data = await apiRequest<{ ok: boolean; order: Order }>(
         `/api/orders/${encodeURIComponent(orderId)}/payment/counter`,
         {
           method: 'POST',
-          body: JSON.stringify({ token })
+          body: JSON.stringify({ token: resolvedToken })
         }
       );
       syncSavedOrder(data.order);
@@ -2520,7 +2581,7 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
       const res = await apiRequest<{ order: Order }>(`/api/orders/${orderId}/grace`, {
         method: 'PATCH',
         body: JSON.stringify({
-          token: target.publicToken,
+          token: target.publicToken || guestOrderTokensRef.current[orderId],
           items: updatedItems,
           specialInstructions: newInstructions
         })
@@ -2545,7 +2606,7 @@ export const DemoProvider: React.FC<{ children: React.ReactNode }> = ({ children
         {
           method: 'POST',
           body: JSON.stringify({
-            token: target?.publicToken,
+            token: target?.publicToken || guestOrderTokensRef.current[orderId],
             ...(reason?.trim() ? { reason: reason.trim() } : {})
           })
         }

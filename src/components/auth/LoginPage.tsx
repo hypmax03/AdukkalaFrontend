@@ -38,6 +38,7 @@ export const LoginPage: React.FC = () => {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const googleButtonContainerRef = useRef<HTMLDivElement | null>(null);
+  const initializedClientIdRef = useRef<string | null>(null);
   const loginWithGoogleRef = useRef(loginWithGoogle);
 
   useEffect(() => {
@@ -69,26 +70,29 @@ export const LoginPage: React.FC = () => {
       if (!container) return;
 
       container.innerHTML = '';
-      window.google.accounts.id.initialize({
-        client_id: clientId,
-        callback: async (response) => {
-          if (!response?.credential) {
-            setErrorMsg('Google Sign-In did not return a credential token. Please try again.');
-            return;
-          }
-          setErrorMsg(null);
-          setGoogleSubmitting(true);
-          const result = await loginWithGoogleRef.current(response.credential);
-          if (!cancelled) {
-            setGoogleSubmitting(false);
-            if (!result.ok) {
-              setErrorMsg(result.error || 'Google Sign-In failed.');
+      if (initializedClientIdRef.current !== clientId) {
+        window.google.accounts.id.initialize({
+          client_id: clientId,
+          callback: async (response) => {
+            if (!response?.credential) {
+              setErrorMsg('Google Sign-In did not return a credential token. Please try again.');
+              return;
+            }
+            setErrorMsg(null);
+            setGoogleSubmitting(true);
+            const result = await loginWithGoogleRef.current(response.credential);
+            if (!cancelled) {
+              setGoogleSubmitting(false);
+              if (!result.ok) {
+                setErrorMsg(result.error || 'Google Sign-In failed.');
+              }
             }
           }
-        }
-      });
+        });
+        initializedClientIdRef.current = clientId;
+      }
 
-      const buttonWidth = Math.min(360, Math.max(260, container.clientWidth || 320));
+      const buttonWidth = Math.min(360, Math.max(220, container.clientWidth || 280));
       window.google.accounts.id.renderButton(container, {
         type: 'standard',
         theme: 'outline',
